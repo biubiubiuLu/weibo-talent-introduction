@@ -200,12 +200,13 @@ class FlywayMigrationIntegrationTest {
     }
 
     @Test
-    fun `fresh empty database reaches V181 and creates serial tables without seeded expert serial rows`() {
+    fun `fresh empty database reaches V182 and creates serial tables without seeded expert serial rows`() {
         val flyway = flyway()
         flyway.clean()
         val result = flyway.migrate()
-        assertEquals("181", result.targetSchemaVersion)
+        assertEquals("182", result.targetSchemaVersion)
         connection().use { c ->
+            assertTrue(c.columnExists("expert_mailbox_suspension", "hold_type"))
             assertTrue(c.columnExists("mail_record", "cc_recipients"))
             assertTrue(c.tableExists("discovery_registration_conflict"))
             assertTrue(c.tableExists("expert_material_file"))

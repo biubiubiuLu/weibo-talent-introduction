@@ -384,15 +384,6 @@ class MailboxConversationControllerTest {
         assertEquals(1L, followRows("op1", 1L), "同一主键一行")
         assertEquals(firstCreatedAt, followCreatedAt("op1", 1L), "转态不刷新首次 created_at")
 
-        putStatus("AWAITING_REPLY")
-        assertEquals("AWAITING_REPLY", progressStatusOf("op1", 1L))
-        assertEquals(1L, followRows("op1", 1L), "同一主键一行")
-        assertEquals(firstCreatedAt, followCreatedAt("op1", 1L), "转态到待答复不刷新首次 created_at")
-
-        putStatus("FOLLOWING")
-        assertEquals("FOLLOWING", progressStatusOf("op1", 1L))
-        assertEquals(firstCreatedAt, followCreatedAt("op1", 1L), "待答复切回跟进中不刷新首次 created_at")
-
         putStatus("NONE")
         assertEquals(0L, followRows("op1", 1L), "NONE 即删除行，绝不存 NONE 行")
         assertNull(progressStatusOf("op1", 1L))
@@ -567,24 +558,28 @@ class MailboxConversationControllerTest {
         assertEquals(0, both["total"].asInt())
         assertEquals(0, both["items"].size())
 
-        // 待答复筛选与跟进中/已提供互斥且按用户隔离。
-        expertFollowService.setProgressStatus("op1", 3L, MailboxProgressStatus.AWAITING_REPLY)
+        // 待答复（与挂起同模式）不影响跟进中/已提供，且与已挂起互斥、可随时设置。
+        mockMvc.perform(
+            put("/api/mail/mailbox/conversations/2/suspension")
+                .session(sessionOf("op1"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"reason":"等待内部确认","holdType":"AWAITING_REPLY"}""")
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.holdType").value("AWAITING_REPLY"))
+            .andExpect(jsonPath("$.awaitingReply").value(true))
+            .andExpect(jsonPath("$.suspended").value(false))
+            .andExpect(jsonPath("$.progressStatus").value("FOLLOWING"))
+
         val awaiting = objectMapper.readTree(
             mockMvc.perform(
                 get("/api/mail/mailbox/conversations?awaitingReplyOnly=true").session(sessionOf("op1"))
             ).andExpect(status().isOk).andReturn().response.contentAsString
         )
         assertEquals(1, awaiting["total"].asInt())
-        assertEquals(3L, awaiting["items"][0]["contactId"].asLong())
-        assertEquals("AWAITING_REPLY", awaiting["items"][0]["progressStatus"].asText())
-        assertFalse(awaiting["items"][0]["followed"].asBoolean())
-
-        val awaitingAndFollowed = objectMapper.readTree(
-            mockMvc.perform(
-                get("/api/mail/mailbox/conversations?awaitingReplyOnly=true&followed=true").session(sessionOf("op1"))
-            ).andExpect(status().isOk).andReturn().response.contentAsString
-        )
-        assertEquals(0, awaitingAndFollowed["total"].asInt())
+        assertEquals(2L, awaiting["items"][0]["contactId"].asLong())
+        assertEquals("FOLLOWING", awaiting["items"][0]["progressStatus"].asText())
+        assertTrue(awaiting["items"][0]["awaitingReply"].asBoolean())
+        assertFalse(awaiting["items"][0]["suspended"].asBoolean())
     }
 
     @Test

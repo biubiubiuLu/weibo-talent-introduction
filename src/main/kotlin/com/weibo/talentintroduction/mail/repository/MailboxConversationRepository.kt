@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.stereotype.Repository
 import com.weibo.talentintroduction.auth.config.MailReadOnlyPolicy
 import com.weibo.talentintroduction.mail.service.MailSenderAccountService
+import com.weibo.talentintroduction.mail.service.MailboxHoldType
 import com.weibo.talentintroduction.mail.service.MailboxProgressStatus
 import java.sql.ResultSet
 import java.time.LocalDateTime
@@ -169,7 +170,9 @@ class MailboxConversationRepository(
         val expertContactId: Long,
         val suspended: Boolean,
         val suspendReason: String?,
-        val suspensionPendingCount: Long
+        val suspensionPendingCount: Long,
+        val holdType: MailboxHoldType? = if (suspended) MailboxHoldType.SUSPENDED else null,
+        val awaitingReply: Boolean = holdType == MailboxHoldType.AWAITING_REPLY
     )
 
     data class ConversationMessageSqlRow(
@@ -563,7 +566,7 @@ class MailboxConversationRepository(
         }.toMutableMap()
 
         val suspensionSql = """
-            SELECT expert_contact_id AS expert_contact_id, reason AS reason
+            SELECT expert_contact_id AS expert_contact_id, reason AS reason, hold_type AS hold_type
               FROM expert_mailbox_suspension
              WHERE username = :username
                AND expert_contact_id IN (:contactIds)
@@ -573,9 +576,20 @@ class MailboxConversationRepository(
             MapSqlParameterSource()
                 .addValue("username", username)
                 .addValue("contactIds", contactIds)
-        ) { rs, _ -> rs.getLong("expert_contact_id") to rs.getString("reason") }
-            .forEach { (id, reason) ->
-                states[id]?.let { states[id] = it.copy(suspended = true, suspendReason = reason) }
+        ) { rs, _ ->
+            val rawType = rs.getString("hold_type")
+            val type = if (rawType.isNullOrBlank()) MailboxHoldType.SUSPENDED else MailboxHoldType.valueOf(rawType)
+            Triple(rs.getLong("expert_contact_id"), rs.getString("reason"), type)
+        }
+            .forEach { (id, reason, type) ->
+                states[id]?.let {
+                    states[id] = it.copy(
+                        suspended = type == MailboxHoldType.SUSPENDED,
+                        suspendReason = reason,
+                        holdType = type,
+                        awaitingReply = type == MailboxHoldType.AWAITING_REPLY
+                    )
+                }
             }
 
         // 跨账号真实待处理：JOIN 排除不存在账号，显式排除模拟账号；不含 enabled / date / 账号范围。
@@ -973,22 +987,26 @@ class MailboxConversationRepository(
                    AND ef_provided.expert_contact_id = u.expert_contact_id
                    AND ef_provided.progress_status = 'PROVIDED'))
         """.trimIndent()
-        clauses += """
-            (:awaitingReplyOnly = 0 OR EXISTS (
-                SELECT 1 FROM expert_follow ef_awaiting
-                 WHERE ef_awaiting.username = :username
-                   AND ef_awaiting.expert_contact_id = u.expert_contact_id
-                   AND ef_awaiting.progress_status = 'AWAITING_REPLY'))
-        """.trimIndent()
-        // 01 (I-4)：挂起归类与关注/待处理同层，OR 组外再 AND（q/followed 不可被绕过）。
-        // suspendedOnly=true 用 EXISTS（有行）；待处理/已回复用 NOT EXISTS（无当前用户挂起行）。
+        // 01 (I-4)：挂起/待答复归类与关注/待处理同层，OR 组外再 AND（q/followed 不可被绕过）。
+        // suspendedOnly=true 用 hold_type='SUSPENDED'；awaitingReplyOnly=true 用 hold_type='AWAITING_REPLY'；
+        // 待处理/已回复/待追进用 NOT EXISTS（无当前用户挂起或待答复行）。
         // 同传相互冲突条件按 AND 得空集，不隐藏改写参数。
         if (filter.suspendedOnly) {
             clauses += """
                 EXISTS (
                     SELECT 1 FROM expert_mailbox_suspension ems_suspended
                      WHERE ems_suspended.username = :username
-                       AND ems_suspended.expert_contact_id = u.expert_contact_id)
+                       AND ems_suspended.expert_contact_id = u.expert_contact_id
+                       AND ems_suspended.hold_type = 'SUSPENDED')
+            """.trimIndent()
+        }
+        if (filter.awaitingReplyOnly) {
+            clauses += """
+                EXISTS (
+                    SELECT 1 FROM expert_mailbox_suspension ems_awaiting
+                     WHERE ems_awaiting.username = :username
+                       AND ems_awaiting.expert_contact_id = u.expert_contact_id
+                       AND ems_awaiting.hold_type = 'AWAITING_REPLY')
             """.trimIndent()
         }
         if (filter.pendingOnly || filter.repliedOnly || filter.staleFollowUpOnly) {
@@ -1103,7 +1121,6 @@ class MailboxConversationRepository(
             .addValue("q", filter.q?.takeIf { it.isNotBlank() })
             .addValue("followed", if (filter.followed) 1 else 0)
             .addValue("providedOnly", if (filter.providedOnly) 1 else 0)
-            .addValue("awaitingReplyOnly", if (filter.awaitingReplyOnly) 1 else 0)
             .addValue("startTime", filter.startTime)
             .addValue("endTime", filter.endTime)
             .addValue("subject", filter.subject?.takeIf { it.isNotBlank() })

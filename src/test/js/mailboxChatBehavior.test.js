@@ -2949,9 +2949,7 @@ describe("02 · 三态状态菜单（I-1/I-2/I-3/I-5）", () => {
             assert.strictEqual(progressButton(ctx, 1).getAttribute("aria-expanded"), "true");
             assert.strictEqual(ctx.doc.activeElement, options[1], "首项禁用时聚焦下一可用项");
             keyEvent(ctx.doc.activeElement, "ArrowDown");
-            assert.strictEqual(ctx.doc.activeElement, options[2], "键盘导航移动到下一可用项");
-            keyEvent(ctx.doc.activeElement, "ArrowDown");
-            assert.strictEqual(ctx.doc.activeElement, options[1], "键盘导航循环时跳过禁用项");
+            assert.strictEqual(ctx.doc.activeElement, options[1], "键盘导航跳过禁用项");
             keyEvent(ctx.doc.activeElement, "Escape");
             assert.strictEqual(menu.hidden, true);
             assert.strictEqual(ctx.doc.activeElement, progressButton(ctx, 1));
@@ -2977,35 +2975,25 @@ describe("02 · 三态状态菜单（I-1/I-2/I-3/I-5）", () => {
         assert.strictEqual(progressButton(ctx, 1).textContent, "未标记");
         // NONE → FOLLOWING
         openMenu(ctx, 1);
-        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["跟进中", "待答复", "已提供"]);
+        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["跟进中", "已提供"]);
         click(progressOption(ctx, 1, "FOLLOWING"));
         await flush();
         assert.strictEqual(progressButton(ctx, 1).textContent, "跟进中");
-        // FOLLOWING → AWAITING_REPLY
+        // FOLLOWING → PROVIDED
         openMenu(ctx, 1);
-        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["待答复", "已提供", "取消跟进"]);
-        click(progressOption(ctx, 1, "AWAITING_REPLY"));
-        await flush();
-        assert.strictEqual(progressButton(ctx, 1).textContent, "待答复");
-        // AWAITING_REPLY → PROVIDED
-        openMenu(ctx, 1);
-        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["跟进中", "已提供", "取消待答复"]);
+        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["取消跟进", "已提供"]);
         click(progressOption(ctx, 1, "PROVIDED"));
         await flush();
         assert.strictEqual(progressButton(ctx, 1).textContent, "已提供");
-        // PROVIDED → AWAITING_REPLY → NONE
+        // PROVIDED → NONE
         openMenu(ctx, 1);
-        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["跟进中", "待答复", "取消提供"]);
-        click(progressOption(ctx, 1, "AWAITING_REPLY"));
-        await flush();
-        assert.strictEqual(progressButton(ctx, 1).textContent, "待答复");
-        openMenu(ctx, 1);
+        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["跟进中", "取消提供"]);
         click(progressOption(ctx, 1, "NONE"));
         await flush();
         assert.strictEqual(progressButton(ctx, 1).textContent, "未标记");
 
         const puts = ctx.calls.api.filter((entry) => entry.url.endsWith("/progress-status"));
-        assert.deepStrictEqual(puts.map((entry) => JSON.parse(entry.body).status), ["FOLLOWING", "AWAITING_REPLY", "PROVIDED", "AWAITING_REPLY", "NONE"]);
+        assert.deepStrictEqual(puts.map((entry) => JSON.parse(entry.body).status), ["FOLLOWING", "PROVIDED", "NONE"]);
         puts.forEach((entry) => assert.deepStrictEqual(Object.keys(JSON.parse(entry.body)), ["status"], "body 仅含 status"));
         assert.ok(!ctx.calls.api.some((entry) => /\/follow$/.test(entry.url)), "不再调用旧 follow 端点");
         assert.ok(!progressMenuLabels(ctx, 1).some((label) => /进入/.test(label)), "菜单无「进入」字样");
@@ -7677,6 +7665,72 @@ describe("单行四核心 Tab + 更多下拉 + 待追进 Tab", () => {
         assert.strictEqual(awaitingQ.get("awaitingReplyOnly"), "true");
         assert.strictEqual(awaitingQ.get("followed"), null);
         assert.strictEqual(awaitingQ.get("providedOnly"), null);
+        assert.ok(ctx.host.querySelector('.mailbox-suspend-count[data-chip-count="awaitingReply"]'), "待答复 Tab 显示角标计数槽");
+        ctx.api.unmount();
+    });
+
+    it("待答复与挂起同模式：任意时刻可设置（选填原因），显示角标个数，且不影响跟进中/已提供", async () => {
+        let holdType = null;
+        let holdReason = null;
+        const item = expertA({ contactId: 1, pendingCount: 0, suspensionPendingCount: 0, progressStatus: "FOLLOWING", followed: true });
+        const ctx = await bootChat({
+            conversations: { items: [item], total: 1 },
+            route(url, method, body, entry, next) {
+                if (url === "/api/auth/me") return { authenticated: true, username: "admin" };
+                if (url === "/api/mail/mailbox/conversations/1/suspension" && method === "GET") {
+                    return {
+                        contactId: 1,
+                        suspended: holdType === "SUSPENDED",
+                        awaitingReply: holdType === "AWAITING_REPLY",
+                        holdType,
+                        suspendReason: holdReason,
+                        suspensionPendingCount: 0,
+                        progressStatus: "FOLLOWING",
+                        followed: true
+                    };
+                }
+                if (url === "/api/mail/mailbox/conversations/1/suspension" && method === "PUT") {
+                    const parsed = JSON.parse(body || "{}");
+                    holdType = parsed.holdType || "SUSPENDED";
+                    holdReason = parsed.reason || null;
+                    return {
+                        contactId: 1,
+                        suspended: holdType === "SUSPENDED",
+                        awaitingReply: holdType === "AWAITING_REPLY",
+                        holdType,
+                        suspendReason: holdReason,
+                        suspensionPendingCount: 0,
+                        progressStatus: "FOLLOWING",
+                        followed: true
+                    };
+                }
+                if (url.includes("/api/mail/mailbox/conversations?") && url.includes("awaitingReplyOnly=true")) {
+                    if (url.includes("projection=COUNT")) return { items: [], total: holdType === "AWAITING_REPLY" ? 4 : 0, page: 0, size: 1 };
+                    return { items: holdType === "AWAITING_REPLY" ? [Object.assign({}, item, { holdType, awaitingReply: true, suspendReason: holdReason })] : [], total: holdType === "AWAITING_REPLY" ? 1 : 0, page: 0, size: 20 };
+                }
+                return next(url, method, body);
+            }
+        });
+
+        const awaitingBtn = ctx.host.querySelector('.mc-person[data-contact-id="1"] [data-action="mc-awaiting-reply"]');
+        assert.ok(awaitingBtn, "pending=0 的卡片也显示待答复按钮");
+        assert.ok(ctx.host.querySelector('.mc-person[data-contact-id="1"] [data-action="mc-suspension"]'), "pending=0 的卡片也显示挂起按钮");
+        click(awaitingBtn);
+        await flush();
+
+        const form = ctx.host.querySelector('.mailbox-suspend-inline-reason[data-contact-id="1"]');
+        assert.ok(form, "点击待答复打开可选原因表单");
+        assert.strictEqual(form.dataset.holdType, "AWAITING_REPLY");
+        form.querySelector("textarea").value = "等待内部评审后回复";
+        click(form.querySelector('[data-action="mc-suspension-reason-confirm"]'));
+        await flush();
+
+        const putReq = ctx.calls.api.find((e) => e.url === "/api/mail/mailbox/conversations/1/suspension" && e.method === "PUT");
+        assert.ok(putReq, "提交待答复发送 PUT /suspension");
+        assert.deepStrictEqual(JSON.parse(putReq.body), { reason: "等待内部评审后回复", holdType: "AWAITING_REPLY" });
+        assert.strictEqual(ctx.host.querySelector('.mc-person[data-contact-id="1"] .mailbox-progress-status').textContent, "跟进中", "待答复不影响跟进中状态");
+        const countEl = ctx.host.querySelector('.mailbox-suspend-count[data-chip-count="awaitingReply"]');
+        assert.strictEqual(countEl.textContent, "4", "待答复角标显示实时个数");
         ctx.api.unmount();
     });
 

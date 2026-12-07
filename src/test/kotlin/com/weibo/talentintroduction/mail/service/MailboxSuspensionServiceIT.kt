@@ -81,12 +81,14 @@ class MailboxSuspensionServiceIT {
         assertEquals("等待材料", repeated.suspendReason)
         assertEquals(1L, suspensionRows("op1", 1L))
 
-        // 另一用户无本人待处理；不能挂起只有他人待处理的专家。
+        // 另一用户无本人待处理时也可挂起或标记待答复，且按用户隔离。
         val other = service.get("op2", 1L)
         assertFalse(other.suspended)
         assertNull(other.suspendReason)
         assertEquals(0L, other.suspensionPendingCount)
-        assertThrows(MailboxSuspensionConflictException::class.java) { service.suspend("op2", 1L, null) }
+        val otherSuspended = service.suspend("op2", 1L, null)
+        assertTrue(otherSuspended.suspended)
+        assertEquals(false, service.resume("op2", 1L).suspended)
 
         // DELETE 幂等：第二次仍 suspended=false。
         assertEquals(false, service.resume("op1", 1L).suspended)
@@ -95,12 +97,24 @@ class MailboxSuspensionServiceIT {
     }
 
     @Test
-    fun `suspend without pending mail conflicts and writes nothing`() {
-        val conflict = assertThrows(MailboxSuspensionConflictException::class.java) {
-            service.suspend("op1", 2L, "等待材料")
-        }
-        assertTrue(conflict.message!!.isNotBlank())
-        assertEquals(0L, suspensionRows("op1", 2L))
+    fun `suspend and awaiting reply succeed without pending mail and clearAwaitingReply only clears AWAITING_REPLY`() {
+        val suspended = service.suspend("op1", 2L, "等待材料")
+        assertTrue(suspended.suspended)
+        assertFalse(suspended.awaitingReply)
+        assertEquals(MailboxHoldType.SUSPENDED, suspended.holdType)
+        assertEquals(1L, suspensionRows("op1", 2L))
+
+        val awaiting = service.suspend("op1", 1L, "等内部答复", MailboxHoldType.AWAITING_REPLY)
+        assertFalse(awaiting.suspended)
+        assertTrue(awaiting.awaitingReply)
+        assertEquals(MailboxHoldType.AWAITING_REPLY, awaiting.holdType)
+
+        service.clearAwaitingReplyForContact(2L)
+        assertTrue(service.get("op1", 2L).suspended, "clearAwaitingReply 不得误删已挂起")
+
+        service.clearAwaitingReplyForContact(1L)
+        assertFalse(service.get("op1", 1L).awaitingReply, "我方回复后自动移出待答复")
+        assertNull(service.get("op1", 1L).holdType)
     }
 
     @Test

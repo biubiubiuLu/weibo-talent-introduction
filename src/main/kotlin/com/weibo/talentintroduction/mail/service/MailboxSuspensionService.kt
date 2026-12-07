@@ -17,6 +17,13 @@ import org.springframework.transaction.annotation.Transactional
  * - followed：既有 expert_follow 归属（只读，不因挂起改变 I-6）；恒等于
  *   `progressStatus == FOLLOWING`。
  */
+/**
+ * 会话暂存/队列类型（存于 expert_mailbox_suspension.hold_type，与 expert_follow 正交）：
+ * - `SUSPENDED`：已挂起
+ * - `AWAITING_REPLY`：待答复（我方回复成功后自动删除该类型行）
+ */
+enum class MailboxHoldType { SUSPENDED, AWAITING_REPLY }
+
 data class MailboxSuspensionState(
     val contactId: Long,
     val suspended: Boolean,
@@ -29,7 +36,9 @@ data class MailboxSuspensionState(
      * 字段放尾部并默认从 `followed` 派生，仅为旧构造兼容；stateOf 显式传入同一份读取。
      */
     val progressStatus: MailboxProgressStatus =
-        if (followed) MailboxProgressStatus.FOLLOWING else MailboxProgressStatus.NONE
+        if (followed) MailboxProgressStatus.FOLLOWING else MailboxProgressStatus.NONE,
+    val holdType: MailboxHoldType? = if (suspended) MailboxHoldType.SUSPENDED else null,
+    val awaitingReply: Boolean = holdType == MailboxHoldType.AWAITING_REPLY
 )
 
 data class MailboxPendingBadge(
@@ -38,9 +47,10 @@ data class MailboxPendingBadge(
     val pendingReviewDraftCount: Long = 0
 )
 
-/** PUT 请求体：`{ "reason": null }` 或字符串；缺省按 null。username 永不出现在请求体。 */
+/** PUT 请求体：`{ "reason": null, "holdType": "SUSPENDED" }`；缺省按 null / SUSPENDED。username 永不出现在请求体。 */
 data class MailboxSuspensionRequest(
-    val reason: String? = null
+    val reason: String? = null,
+    val holdType: MailboxHoldType = MailboxHoldType.SUSPENDED
 )
 
 /**
@@ -76,41 +86,44 @@ class MailboxSuspensionService(
         const val PROCESS_STATUS_MANUAL_REVIEW = "MANUAL_REVIEW"
     }
 
-    /** PUT：显式挂起（幂等；不覆盖已有原因）。 */
+    /** PUT：显式挂起或标记待答复（任意时刻可设置；同类型幂等不覆盖已有原因，跨类型切换更新类型与原因）。 */
     @Transactional
-    fun suspend(username: String, contactId: Long, rawReason: String?): MailboxSuspensionState {
+    fun suspend(
+        username: String,
+        contactId: Long,
+        rawReason: String?,
+        holdType: MailboxHoldType = MailboxHoldType.SUSPENDED
+    ): MailboxSuspensionState {
         require(username.isNotBlank()) { "未登录" }
-        // 顺序（I-5）：先校验原因 → 已有行原样返回 → 无行再校验 pending。
         val reason = normalizeReason(rawReason)
         lockContact(contactId)
         val existing = suspensionRow(username, contactId)
-        if (existing.first) {
-            return stateOf(contactId, username, suspended = true, reason = existing.second)
-        }
-        if (pendingCount(username, contactId) == 0L) {
-            throw MailboxSuspensionConflictException("该专家当前没有待处理来信，无法挂起")
+        if (existing != null && existing.holdType == holdType) {
+            return stateOf(contactId, username, holdType = existing.holdType, reason = existing.reason)
         }
         jdbcTemplate.update(
             """
-            INSERT IGNORE INTO expert_mailbox_suspension (username, expert_contact_id, reason)
-            VALUES (:username, :contactId, :reason)
+            INSERT INTO expert_mailbox_suspension (username, expert_contact_id, reason, hold_type)
+            VALUES (:username, :contactId, :reason, :holdType)
+            ON DUPLICATE KEY UPDATE hold_type = VALUES(hold_type), reason = VALUES(reason)
             """.trimIndent(),
             MapSqlParameterSource()
                 .addValue("username", username)
                 .addValue("contactId", contactId)
                 .addValue("reason", reason)
+                .addValue("holdType", holdType.name)
         )
-        return stateOf(contactId, username, suspended = true, reason = reason)
+        return stateOf(contactId, username, holdType = holdType, reason = reason)
     }
 
-    /** 仅编辑当前用户已存在的挂起；与取消使用相同contact锁，迟到保存不能重建挂起。 */
+    /** 仅编辑当前用户已存在的挂起/待答复原因；与取消使用相同 contact 锁，迟到保存不能重建行。 */
     @Transactional
     fun updateReason(username: String, contactId: Long, rawReason: String?): MailboxSuspensionState {
         require(username.isNotBlank()) { "未登录" }
         val reason = normalizeReason(rawReason)
         lockContact(contactId)
-        if (!suspensionRow(username, contactId).first) {
-            throw MailboxSuspensionConflictException("该会话已不在挂起状态，请刷新后重试")
+        if (suspensionRow(username, contactId) == null) {
+            throw MailboxSuspensionConflictException("该会话已不在挂起或待答复状态，请刷新后重试")
         }
         jdbcTemplate.update(
             "UPDATE expert_mailbox_suspension SET reason = :reason WHERE username = :username AND expert_contact_id = :contactId",
@@ -118,6 +131,19 @@ class MailboxSuspensionService(
         )
         return readState(username, contactId)
     }
+
+    /** 我方回复成功后自动移出该专家的待答复队列（绝不误删已挂起行，也不触碰 expert_follow）。 */
+    fun clearAwaitingReplyForContact(contactId: Long): Int =
+        jdbcTemplate.update(
+            """
+            DELETE FROM expert_mailbox_suspension
+             WHERE expert_contact_id = :contactId
+               AND hold_type = :holdType
+            """.trimIndent(),
+            MapSqlParameterSource()
+                .addValue("contactId", contactId)
+                .addValue("holdType", MailboxHoldType.AWAITING_REPLY.name)
+        )
 
     /** 导航角标统计邮件数，未关联邮件保留；不改变原待匹配队列的数据或分页。 */
     fun pendingBadge(username: String): MailboxPendingBadge {
@@ -182,41 +208,49 @@ class MailboxSuspensionService(
     // 内部
     // ------------------------------------------------------------------
 
+    private data class HoldRow(val holdType: MailboxHoldType, val reason: String?)
+
     private fun readState(username: String, contactId: Long): MailboxSuspensionState {
         val existing = suspensionRow(username, contactId)
-        return stateOf(contactId, username, existing.first, existing.second)
+        return stateOf(contactId, username, existing?.holdType, existing?.reason)
     }
 
     private fun stateOf(
         contactId: Long,
         username: String,
-        suspended: Boolean,
+        holdType: MailboxHoldType?,
         reason: String?
     ): MailboxSuspensionState {
         // 01 (T4/I-4)：一次读取 DB 真值三态，followed 由同一份结果派生（已提供不再误报跟进中）。
         val progressStatus = progressStatusOf(username, contactId)
         return MailboxSuspensionState(
             contactId = contactId,
-            suspended = suspended,
-            suspendReason = if (suspended) reason else null,
+            suspended = holdType == MailboxHoldType.SUSPENDED,
+            suspendReason = if (holdType != null) reason else null,
             suspensionPendingCount = pendingCount(username, contactId),
             followed = progressStatus == MailboxProgressStatus.FOLLOWING,
-            progressStatus = progressStatus
+            progressStatus = progressStatus,
+            holdType = holdType,
+            awaitingReply = holdType == MailboxHoldType.AWAITING_REPLY
         )
     }
 
-    /** 行存在即挂起：返回 (存在, reason)。空 reason 仍为存在（I-1）。 */
-    private fun suspensionRow(username: String, contactId: Long): Pair<Boolean, String?> {
+    /** 行存在即处于挂起或待答复：返回 HoldRow(holdType, reason)。空 reason 仍为存在（I-1）。 */
+    private fun suspensionRow(username: String, contactId: Long): HoldRow? {
         val rows = jdbcTemplate.query(
             """
-            SELECT reason FROM expert_mailbox_suspension
+            SELECT hold_type, reason FROM expert_mailbox_suspension
              WHERE username = :username AND expert_contact_id = :contactId
             """.trimIndent(),
             MapSqlParameterSource()
                 .addValue("username", username)
                 .addValue("contactId", contactId)
-        ) { rs, _ -> rs.getString("reason") }
-        return if (rows.isEmpty()) false to null else true to rows[0]
+        ) { rs, _ ->
+            val rawType = rs.getString("hold_type")
+            val type = if (rawType.isNullOrBlank()) MailboxHoldType.SUSPENDED else MailboxHoldType.valueOf(rawType)
+            HoldRow(type, rs.getString("reason"))
+        }
+        return rows.firstOrNull()
     }
 
     /**

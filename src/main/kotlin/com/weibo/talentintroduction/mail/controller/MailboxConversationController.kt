@@ -7,6 +7,7 @@ import com.weibo.talentintroduction.mail.service.ExpertFollowService
 import com.weibo.talentintroduction.mail.service.ExpertRepliedDismissalService
 import com.weibo.talentintroduction.mail.service.MailboxConversationService
 import com.weibo.talentintroduction.mail.service.ExpertMailAccessLevel
+import com.weibo.talentintroduction.mail.service.MailboxHoldType
 import com.weibo.talentintroduction.mail.service.MailboxProgressStatus
 import com.weibo.talentintroduction.mail.service.MailboxSuspensionConflictException
 import com.weibo.talentintroduction.mail.service.MailboxSuspensionRequest
@@ -105,7 +106,9 @@ data class ConversationItemResponse(
     val displaySuspended: Boolean = false,
     val displaySuspendReason: String? = null,
     val delayedPendingCount: Long = 0,
-    val emails: List<String> = emptyList()
+    val emails: List<String> = emptyList(),
+    val holdType: MailboxHoldType? = if (suspended) MailboxHoldType.SUSPENDED else null,
+    val awaitingReply: Boolean = holdType == MailboxHoldType.AWAITING_REPLY
 )
 
 /** Owner-scoped navigation only; bodies are loaded through the existing guarded draft endpoints. */
@@ -481,7 +484,14 @@ class MailboxConversationController(
     ): ResponseEntity<Any> {
         val username = sessionUsername(request) ?: return unauthorized()
         return try {
-            ResponseEntity.ok(mailboxSuspensionService.suspend(username, contactId, body?.reason))
+            ResponseEntity.ok(
+                mailboxSuspensionService.suspend(
+                    username = username,
+                    contactId = contactId,
+                    rawReason = body?.reason,
+                    holdType = body?.holdType ?: MailboxHoldType.SUSPENDED
+                )
+            )
         } catch (ex: MailboxSuspensionConflictException) {
             // GlobalExceptionHandler 的 Exception handler 会把 ResponseStatusException 吞成
             // 500，因此冲突在边界显式映射为 409（统一 ApiErrorResponse 形状）。

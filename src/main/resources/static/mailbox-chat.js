@@ -76,22 +76,23 @@
         { key: CHIP_UNMATCHED, label: "待确认" }
     ];
 
-    // Tab 专家数计数 span（待处理/已挂起）；不可用时隐藏，绝不伪造 0。
-    const CHIP_COUNT_KEYS = [CHIP_PENDING, CHIP_SUSPENDED];
+    // Tab 专家数计数 span（待处理/待答复/已挂起）；不可用时隐藏，绝不伪造 0。
+    const CHIP_COUNT_KEYS = [CHIP_PENDING, CHIP_AWAITING_REPLY, CHIP_SUSPENDED];
 
-    // 02（I-1）：progressStatus 四态唯一真值（NONE=未标记）。旧响应完全缺字段才可从
+    const HOLD_SUSPENDED = "SUSPENDED";
+    const HOLD_AWAITING_REPLY = "AWAITING_REPLY";
+
+    // 02（I-1）：progressStatus 三态唯一真值（NONE=未标记）。旧响应完全缺字段才可从
     // followed 派生；字段存在但非法一律显示「状态不可用」，不冒充 NONE。
     const PROGRESS_NONE = "NONE";
     const PROGRESS_FOLLOWING = "FOLLOWING";
-    const PROGRESS_AWAITING_REPLY = "AWAITING_REPLY";
     const PROGRESS_PROVIDED = "PROVIDED";
-    const PROGRESS_STATUSES = [PROGRESS_NONE, PROGRESS_FOLLOWING, PROGRESS_AWAITING_REPLY, PROGRESS_PROVIDED];
+    const PROGRESS_STATUSES = [PROGRESS_NONE, PROGRESS_FOLLOWING, PROGRESS_PROVIDED];
     // 02（S-2/I-1）：标签与菜单项的唯一真值表；取消均写 NONE，绝不出现「进入跟进/进入提供」。
     const PROGRESS_MENU = {
-        [PROGRESS_NONE]: { label: "未标记", options: [[PROGRESS_FOLLOWING, "跟进中"], [PROGRESS_AWAITING_REPLY, "待答复"], [PROGRESS_PROVIDED, "已提供"]] },
-        [PROGRESS_FOLLOWING]: { label: "跟进中", options: [[PROGRESS_AWAITING_REPLY, "待答复"], [PROGRESS_PROVIDED, "已提供"], [PROGRESS_NONE, "取消跟进"]] },
-        [PROGRESS_AWAITING_REPLY]: { label: "待答复", options: [[PROGRESS_FOLLOWING, "跟进中"], [PROGRESS_PROVIDED, "已提供"], [PROGRESS_NONE, "取消待答复"]] },
-        [PROGRESS_PROVIDED]: { label: "已提供", options: [[PROGRESS_FOLLOWING, "跟进中"], [PROGRESS_AWAITING_REPLY, "待答复"], [PROGRESS_NONE, "取消提供"]] }
+        [PROGRESS_NONE]: { label: "未标记", options: [[PROGRESS_FOLLOWING, "跟进中"], [PROGRESS_PROVIDED, "已提供"]] },
+        [PROGRESS_FOLLOWING]: { label: "跟进中", options: [[PROGRESS_NONE, "取消跟进"], [PROGRESS_PROVIDED, "已提供"]] },
+        [PROGRESS_PROVIDED]: { label: "已提供", options: [[PROGRESS_FOLLOWING, "跟进中"], [PROGRESS_NONE, "取消提供"]] }
     };
     const PROGRESS_INVALID_LABEL = "状态不可用";
 
@@ -952,6 +953,8 @@
                 error: "",
                 loaded: false,
                 suspended: false,
+                awaitingReply: false,
+                holdType: null,
                 suspendReason: null,
                 suspensionPendingCount: 0,
                 progressStatus: PROGRESS_NONE,
@@ -960,8 +963,8 @@
             // 02（S-2/I-5）：卡片状态菜单（同一实例最多一个展开）与按 contactId 的在途写集合。
             progressMenu: { contactId: null, el: null, trigger: null, options: [], index: -1 },
             progressBusy: new Set(),
-            // 02（S-3）：行内挂起原因表单（同一实例只保留一份）。
-            reasonForm: { contactId: null, trigger: null, busy: false, editing: false },
+            // 02（S-3）：行内挂起/待答复原因表单（同一实例只保留一份）。
+            reasonForm: { contactId: null, trigger: null, busy: false, editing: false, holdType: HOLD_SUSPENDED },
             // 02（T3/I-7）：authenticated 身份只从 GET /api/auth/me 取（不读 localStorage 冒充）。
             auth: { ready: false, username: "", seq: 0, loading: false, failed: false },
             // 02（T3/I-7）：原位处理确认（同一实例只保留一条）与本次挂起周期的服务端 resolvedBy。
@@ -2590,29 +2593,44 @@
             return tags.map((tag) => expertTagLabel(tag));
         }
 
-        // 02（S-2/I-2/I-6）：卡片挂起 footer。N 一律用跨账号 suspensionPendingCount；
-        // 未挂起且 N=0 不渲染；已挂起即使 N>0 也不得 data-pending=true。
-        function suspensionCardValues(item) {
-            const suspended = item && item.suspended === true;
-            const count = Number(item && item.suspensionPendingCount) || 0;
-            return { suspended, count, show: suspended || count > 0 };
+        function holdTypeOf(obj) {
+            if (!obj || typeof obj !== "object") return null;
+            if (obj.holdType === HOLD_AWAITING_REPLY || obj.awaitingReply === true) return HOLD_AWAITING_REPLY;
+            if (obj.holdType === HOLD_SUSPENDED || obj.suspended === true) return HOLD_SUSPENDED;
+            return null;
         }
 
-        function suspensionStateText(suspended, count) {
-            return suspended ? `已挂起 · ${count} 条待处理` : `${count} 条待处理`;
+        // 02（S-2/I-2/I-6）：卡片挂起/待答复 footer。N 一律用跨账号 suspensionPendingCount；
+        // 挂起与待答复任意时刻可设置；已挂起/待答复即使 N>0 也不得 data-pending=true。
+        function suspensionCardValues(item) {
+            const holdType = holdTypeOf(item);
+            const suspended = holdType === HOLD_SUSPENDED;
+            const awaitingReply = holdType === HOLD_AWAITING_REPLY;
+            const count = Number(item && item.suspensionPendingCount) || 0;
+            return { suspended, awaitingReply, holdType, count, show: true };
+        }
+
+        function suspensionStateText(holdType, count) {
+            if (holdType === HOLD_SUSPENDED) return count > 0 ? `已挂起 · ${count} 条待处理` : "已挂起";
+            if (holdType === HOLD_AWAITING_REPLY) return count > 0 ? `待答复 · ${count} 条待处理` : "待答复";
+            return count > 0 ? `${count} 条待处理` : "";
         }
 
         function suspensionCardFooterHtml(item) {
             const values = suspensionCardValues(item);
             if (resolvedListFeedback.has(Number(item.contactId))) return '<div class="mailbox-suspend-card-footer" role="status">已处理，正在刷新列表…</div>';
-            if (!values.show) return "";
-            const pendingFlag = (!values.suspended && values.count > 0) ? "true" : "false";
-            const label = values.suspended ? "取消挂起" : "挂起";
+            const pendingFlag = (!values.holdType && values.count > 0) ? "true" : "false";
+            const suspendLabel = values.suspended ? "取消挂起" : "挂起";
+            const awaitingLabel = values.awaitingReply ? "取消待答复" : "待答复";
             const disabled = instance.auth.ready ? "" : " disabled";
+            const stateText = suspensionStateText(values.holdType, values.count);
             return `
                     <div class="mailbox-suspend-card-footer">
-                        <span class="mailbox-suspend-state" data-pending="${pendingFlag}">${escapeText(suspensionStateText(values.suspended, values.count))}</span>
-                        <button type="button" class="mailbox-suspend-card-action" data-action="mc-suspension" data-contact-id="${escapeText(item.contactId)}"${disabled}>${label}</button>
+                        <span class="mailbox-suspend-state" data-pending="${pendingFlag}">${escapeText(stateText)}</span>
+                        <span class="mailbox-hold-card-actions">
+                            <button type="button" class="mailbox-suspend-card-action" data-action="mc-awaiting-reply" data-contact-id="${escapeText(item.contactId)}"${disabled}>${awaitingLabel}</button>
+                            <button type="button" class="mailbox-suspend-card-action" data-action="mc-suspension" data-contact-id="${escapeText(item.contactId)}"${disabled}>${suspendLabel}</button>
+                        </span>
                     </div>`;
         }
 
@@ -3180,6 +3198,8 @@
                 error: "",
                 loaded: false,
                 suspended: false,
+                awaitingReply: false,
+                holdType: null,
                 suspendReason: null,
                 suspensionPendingCount: 0,
                 progressStatus: PROGRESS_NONE,
@@ -3199,19 +3219,24 @@
                 && String(instance.suspension.contactId) === String(contactId);
         }
 
-        // 详情视图的挂起真值：优先权威 GET，其次列表行摘要（只在匹配 contactId 时）。
+        // 详情视图的挂起/待答复真值：优先权威 GET，其次列表行摘要（只在匹配 contactId 时）。
         function suspensionViewForContact(contactId, summary) {
             if (suspensionMatchesContact(contactId) && instance.suspension.loaded) {
                 return {
                     suspended: instance.suspension.suspended,
+                    awaitingReply: instance.suspension.awaitingReply,
+                    holdType: instance.suspension.holdType,
                     suspendReason: instance.suspension.suspendReason,
                     count: instance.suspension.suspensionPendingCount,
                     progressStatus: instance.suspension.progressStatus
                 };
             }
             const row = summary || findSummaryByContactId(contactId) || {};
+            const holdType = holdTypeOf(row);
             return {
-                suspended: row.suspended === true,
+                suspended: holdType === HOLD_SUSPENDED,
+                awaitingReply: holdType === HOLD_AWAITING_REPLY,
+                holdType,
                 suspendReason: row.suspendReason == null ? null : String(row.suspendReason),
                 count: Number(row.suspensionPendingCount) || 0,
                 progressStatus: progressStatusOf(row)
@@ -3271,11 +3296,14 @@
 
         function applySuspensionState(contactId, data) {
             const state = (data && typeof data === "object") ? data : {};
+            const holdType = holdTypeOf(state);
             instance.suspension.contactId = Number(contactId);
             instance.suspension.loading = false;
             instance.suspension.loaded = true;
             instance.suspension.error = "";
-            instance.suspension.suspended = state.suspended === true;
+            instance.suspension.holdType = holdType;
+            instance.suspension.suspended = holdType === HOLD_SUSPENDED;
+            instance.suspension.awaitingReply = holdType === HOLD_AWAITING_REPLY;
             instance.suspension.suspendReason = state.suspendReason == null ? null : String(state.suspendReason);
             instance.suspension.suspensionPendingCount = Number(state.suspensionPendingCount) || 0;
             // 02（T-3）：真值取 progressStatus；响应缺字段才从 followed 兼容派生。
@@ -3326,22 +3354,25 @@
         }
 
         function suspensionDetailButtonHtml(contactId, view) {
-            if (!view.suspended && !(view.count > 0)) return "";
-            const label = view.suspended ? "取消挂起" : "挂起";
+            const suspendLabel = view.suspended ? "取消挂起" : "挂起";
+            const awaitingLabel = view.awaitingReply ? "取消待答复" : "待答复";
             const disabled = instance.auth.ready ? "" : " disabled";
-            return `<button type="button" class="button mailbox-suspend-action" data-action="mc-suspension" data-contact-id="${escapeText(contactId)}"${disabled}>${label}</button>`;
+            return `<button type="button" class="button mailbox-suspend-action" data-action="mc-suspension" data-contact-id="${escapeText(contactId)}"${disabled}>${suspendLabel}</button>`
+                + `<button type="button" class="button mailbox-suspend-action" data-action="mc-awaiting-reply" data-contact-id="${escapeText(contactId)}"${disabled}>${awaitingLabel}</button>`;
         }
 
         function suspensionBannerHtml(view) {
-            if (!view.suspended) return "";
-            const title = view.count > 0
-                ? `此会话已挂起 · ${view.count} 条待处理`
-                : "消息已全部处理 · 等待结束挂起";
-            const reason = view.suspendReason ? `<small>${escapeText(`挂起原因：${view.suspendReason}`)}</small>` : "";
+            if (!view.holdType) return "";
+            const isAwaiting = view.holdType === HOLD_AWAITING_REPLY;
+            const title = isAwaiting
+                ? (view.count > 0 ? `此会话待答复 · ${view.count} 条待处理` : "此会话待答复")
+                : (view.count > 0 ? `此会话已挂起 · ${view.count} 条待处理` : "消息已全部处理 · 等待结束挂起");
+            const reasonPrefix = isAwaiting ? "待答复原因：" : "挂起原因：";
+            const reason = view.suspendReason ? `<small>${escapeText(`${reasonPrefix}${view.suspendReason}`)}</small>` : "";
             const disabled = !instance.auth.ready || instance.reasonForm.busy ? " disabled" : "";
             return `
                 <div class="mailbox-suspend-banner" role="status">
-                    <span class="mailbox-suspend-symbol" aria-hidden="true">Ⅱ</span>
+                    <span class="mailbox-suspend-symbol" aria-hidden="true">${isAwaiting ? "⏳" : "Ⅱ"}</span>
                     <div class="mailbox-suspend-banner-content">
                         <strong>${escapeText(title)}</strong>
                         ${reason}
@@ -3379,8 +3410,9 @@
             const view = suspensionViewForContact(contactId);
             const actions = body.querySelector(".mc-actions");
             if (actions) {
-                const existing = actions.querySelector('[data-action="mc-suspension"]');
-                if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+                actions.querySelectorAll('[data-action="mc-suspension"], [data-action="mc-awaiting-reply"]').forEach((el) => {
+                    if (el.parentNode) el.parentNode.removeChild(el);
+                });
                 const html = suspensionDetailButtonHtml(contactId, view);
                 if (html) actions.insertAdjacentHTML("afterbegin", html);
             }
@@ -3488,23 +3520,33 @@
             return trigger;
         }
 
-        function reasonFormHtml(contactId, editing, reason) {
+        function reasonFormHtml(contactId, editing, reason, holdType) {
+            const isAwaiting = holdType === HOLD_AWAITING_REPLY;
+            const heading = editing
+                ? (isAwaiting ? "编辑待答复原因" : "编辑挂起原因")
+                : (isAwaiting ? "标记为待答复" : "挂起此会话");
+            const aria = isAwaiting ? "填写待答复原因" : "填写挂起原因";
+            const fieldAria = isAwaiting ? "待答复原因（选填）" : "挂起原因（选填）";
+            const placeholder = isAwaiting
+                ? "例如：等待内部确认方案后再回复专家"
+                : "例如：等待专家补充材料，稍后跟进";
+            const confirmText = editing ? "保存" : (isAwaiting ? "确认待答复" : "确认挂起");
             return `
-                <section class="mailbox-suspend-inline-reason" aria-label="填写挂起原因" data-contact-id="${escapeText(contactId)}">
-                    <div class="mailbox-suspend-inline-reason-head"><strong>${editing ? "编辑挂起原因" : "挂起此会话"}</strong><span>原因选填</span></div>
-                    <textarea aria-label="挂起原因（选填）" maxlength="500" rows="2" placeholder="例如：等待专家补充材料，稍后跟进">${escapeText(reason || "")}</textarea>
+                <section class="mailbox-suspend-inline-reason" aria-label="${escapeText(aria)}" data-contact-id="${escapeText(contactId)}" data-hold-type="${escapeText(holdType || HOLD_SUSPENDED)}">
+                    <div class="mailbox-suspend-inline-reason-head"><strong>${heading}</strong><span>原因选填</span></div>
+                    <textarea aria-label="${escapeText(fieldAria)}" maxlength="500" rows="2" placeholder="${escapeText(placeholder)}">${escapeText(reason || "")}</textarea>
                     <div class="mailbox-suspend-inline-reason-bottom">
                         <small>仅内部可见 · <span class="mailbox-suspend-reason-count">0 / 500</span></small>
                         <div>
                             <button type="button" class="mailbox-suspend-inline-secondary" data-action="mc-suspension-reason-cancel">取消</button>
-                            <button type="button" class="mailbox-suspend-inline-primary" data-action="mc-suspension-reason-confirm" data-contact-id="${escapeText(contactId)}">${editing ? "保存" : "确认挂起"}</button>
+                            <button type="button" class="mailbox-suspend-inline-primary" data-action="mc-suspension-reason-confirm" data-contact-id="${escapeText(contactId)}">${confirmText}</button>
                         </div>
                     </div>
                     <div class="mailbox-suspend-error" role="alert" hidden></div>
                 </section>`;
         }
 
-        function openReasonForm(contactId, trigger, editing = false) {
+        function openReasonForm(contactId, trigger, editing = false, holdType = HOLD_SUSPENDED) {
             const id = Number(contactId);
             if (!Number.isFinite(id) || id <= 0) return;
             detachReasonForm();
@@ -3515,12 +3557,15 @@
             }
             if (!anchor && body) anchor = body.querySelector(".mc-header");
             if (!anchor || !anchor.parentNode) {
-                hostShowStatus("挂起操作不可用，请刷新后重试", "error");
+                hostShowStatus("操作不可用，请刷新后重试", "error");
                 return;
             }
-            const reason = editing ? suspensionViewForContact(id).suspendReason || "" : "";
-            insertHtmlRelative(anchor, reasonFormHtml(id, editing, reason), "after");
+            const view = suspensionViewForContact(id);
+            const resolvedHoldType = editing ? (view.holdType || HOLD_SUSPENDED) : (holdType || HOLD_SUSPENDED);
+            const reason = editing ? view.suspendReason || "" : "";
+            insertHtmlRelative(anchor, reasonFormHtml(id, editing, reason, resolvedHoldType), "after");
             instance.reasonForm.editing = editing;
+            instance.reasonForm.holdType = resolvedHoldType;
             instance.reasonForm.contactId = id;
             instance.reasonForm.trigger = trigger || null;
             instance.reasonForm.busy = false;
@@ -3541,7 +3586,10 @@
             if (cancel) cancel.disabled = !!busy;
             if (confirm) {
                 confirm.disabled = !!busy;
-                confirm.textContent = instance.reasonForm.editing ? (busy ? "正在保存…" : "保存") : (busy ? "正在挂起…" : "确认挂起");
+                const isAwaiting = instance.reasonForm.holdType === HOLD_AWAITING_REPLY;
+                confirm.textContent = instance.reasonForm.editing
+                    ? (busy ? "正在保存…" : "保存")
+                    : (isAwaiting ? (busy ? "正在设置…" : "确认待答复") : (busy ? "正在挂起…" : "确认挂起"));
             }
         }
 
@@ -3581,9 +3629,14 @@
             setReasonFormBusy(section, true);
             setReasonFormError(section, "");
             const editing = instance.reasonForm.editing;
+            const holdType = instance.reasonForm.holdType || HOLD_SUSPENDED;
+            const isAwaiting = holdType === HOLD_AWAITING_REPLY;
+            const payload = editing
+                ? { reason: reasonText || null }
+                : (isAwaiting ? { reason: reasonText || null, holdType: HOLD_AWAITING_REPLY } : { reason: reasonText || null });
             hostApi()(`/api/mail/mailbox/conversations/${id}/suspension${editing ? "/reason" : ""}`, {
                 method: editing ? "PATCH" : "PUT",
-                body: JSON.stringify({ reason: reasonText || null })
+                body: JSON.stringify(payload)
             }).then((data) => {
                 if (!editing) refreshSuspensionBadge();
                 if (!suspensionContextAlive(ctx)) {
@@ -3593,7 +3646,7 @@
                 }
                 instance.reasonForm.busy = false;
                 if (reasonFormSection(id) === section) detachReasonForm();
-                if (!editing) hostShowStatus("已挂起该会话", "ok");
+                if (!editing) hostShowStatus(isAwaiting ? "已标记为待答复" : "已挂起该会话", "ok");
                 if (String(instance.selectedContactId) === String(id)) {
                     applySuspensionState(id, data);
                 }
@@ -3604,7 +3657,8 @@
                     return;
                 }
                 setReasonFormBusy(section, false);
-                setReasonFormError(section, err && err.message ? err.message : (editing ? "保存失败，请重试" : "挂起失败，请重试"));
+                const fallbackErr = editing ? "保存失败，请重试" : (isAwaiting ? "设置待答复失败，请重试" : "挂起失败，请重试");
+                setReasonFormError(section, err && err.message ? err.message : fallbackErr);
             });
         }
 
@@ -3636,20 +3690,21 @@
             if (refreshBadge) refreshBadge();
         }
 
-        // 02（I-4）：挂起结束按回包 progressStatus 归类：pending>0→待处理；否则
+        // 02（I-4）：挂起/待答复结束按回包 progressStatus 归类：pending>0→待处理；否则
         // PROVIDED→已提供、FOLLOWING→跟进中、NONE→已回复（沿原服务端资格）。
-        function afterSuspensionRemoved(id, data) {
+        function afterSuspensionRemoved(id, data, previousHoldType) {
             const state = (data && typeof data === "object") ? data : {};
             const count = Number(state.suspensionPendingCount) || 0;
             const progress = progressStatusOf(state);
+            const isAwaiting = previousHoldType === HOLD_AWAITING_REPLY;
+            const cancelLabel = isAwaiting ? "已取消待答复" : "已取消挂起";
+            const endLabel = isAwaiting ? "已结束待答复" : "已结束挂起";
             hostShowStatus(
                 count > 0
-                    ? "已取消挂起，回到「待处理」"
+                    ? `${cancelLabel}，回到「待处理」`
                     : (progress === PROGRESS_PROVIDED
-                        ? "已结束挂起，可在「已提供」查看"
-                        : (progress === PROGRESS_AWAITING_REPLY
-                            ? "已结束挂起，可在「待答复」查看"
-                            : (progress === PROGRESS_FOLLOWING ? "已结束挂起，可在「跟进中」查看" : "已结束挂起"))),
+                        ? `${endLabel}，可在「已提供」查看`
+                        : (progress === PROGRESS_FOLLOWING ? `${endLabel}，可在「跟进中」查看` : endLabel)),
                 "ok"
             );
             returnToMobileList();
@@ -3658,9 +3713,7 @@
                 ? CHIP_PENDING
                 : (progress === PROGRESS_PROVIDED
                     ? CHIP_PROVIDED
-                    : (progress === PROGRESS_AWAITING_REPLY
-                        ? CHIP_AWAITING_REPLY
-                        : (progress === PROGRESS_FOLLOWING ? CHIP_FOLLOWED : CHIP_REPLIED)));
+                    : (progress === PROGRESS_FOLLOWING ? CHIP_FOLLOWED : CHIP_REPLIED));
             instance.chip = nextChip;
             instance.chipUserTouched = true;
             freezeDefaultProbe();
@@ -3673,6 +3726,9 @@
             instance.completion.pendingAnchorKey = null;
             if (suspensionMatchesContact(id)) {
                 instance.suspension.suspended = false;
+                instance.suspension.awaitingReply = false;
+                instance.suspension.holdType = null;
+                instance.suspension.suspendReason = null;
                 instance.suspension.suspensionPendingCount = count;
                 instance.suspension.progressStatus = progress;
                 instance.suspension.followed = progressFollowed(progress);
@@ -3682,8 +3738,8 @@
             loadList();
         }
 
-        // 02（T2.2）：点击挂起先 GET 该 contact 状态；仍可挂起才插入行内原因表单。
-        function onSuspensionClick(contactId, trigger) {
+        // 02（T2.2）：点击挂起/待答复先 GET 该 contact 状态；未处于目标状态则插入行内原因表单。
+        function onSuspensionClick(contactId, trigger, targetHoldType = HOLD_SUSPENDED) {
             const id = Number(contactId);
             if (!Number.isFinite(id) || id <= 0) return;
             if (instance.reasonForm.busy) return;
@@ -3691,8 +3747,8 @@
             const view = detailSelected
                 ? suspensionViewForContact(id)
                 : suspensionViewForContact(id, findSummaryByContactId(id));
-            if (view.suspended) {
-                resumeSuspension(id, trigger);
+            if (view.holdType === targetHoldType) {
+                resumeSuspension(id, trigger, targetHoldType);
                 return;
             }
             if (!instance.auth.ready) {
@@ -3704,19 +3760,19 @@
             const ctx = captureSuspensionContext(id);
             hostApi()(`/api/mail/mailbox/conversations/${id}/suspension`).then((data) => {
                 if (seq !== instance.suspension.seq || !suspensionContextAlive(ctx)) return;
-                if (data && data.suspended === true) {
+                if (holdTypeOf(data) === targetHoldType) {
                     if (String(instance.selectedContactId) === String(id)) applySuspensionState(id, data);
                     else refreshListWithFallback();
                     return;
                 }
-                openReasonForm(id, trigger);
+                openReasonForm(id, trigger, false, targetHoldType);
             }).catch((err) => {
                 if (seq !== instance.suspension.seq || !suspensionContextAlive(ctx)) return;
                 hostShowStatus(err && err.message ? err.message : SUSPENSION_LOAD_ERROR_TEXT, "error");
             });
         }
 
-        function resumeSuspension(id, trigger) {
+        function resumeSuspension(id, trigger, previousHoldType = HOLD_SUSPENDED) {
             if (!instance.auth.ready || instance.reasonForm.busy) return;
             const contactId = Number(id);
             if (!Number.isFinite(contactId) || contactId <= 0) return;
@@ -3730,14 +3786,15 @@
                     if (trigger && trigger.isConnected !== false) trigger.disabled = false;
                     return;
                 }
-                afterSuspensionRemoved(contactId, data);
+                afterSuspensionRemoved(contactId, data, previousHoldType);
             }).catch((err) => {
                 if (!suspensionContextAlive(ctx)) {
                     if (trigger && trigger.isConnected !== false) trigger.disabled = false;
                     return;
                 }
                 if (trigger) trigger.disabled = false;
-                suspensionActionError(trigger, err && err.message ? err.message : "取消挂起失败，请重试");
+                const fallbackErr = previousHoldType === HOLD_AWAITING_REPLY ? "取消待答复失败，请重试" : "取消挂起失败，请重试";
+                suspensionActionError(trigger, err && err.message ? err.message : fallbackErr);
             });
         }
 
@@ -3803,11 +3860,9 @@
                 ? "会话仍保留在「已挂起」，可随时结束。"
                 : (progress === PROGRESS_PROVIDED
                     ? "结束后仍保留「已提供」，可在「已提供」查看。"
-                    : (progress === PROGRESS_AWAITING_REPLY
-                        ? "结束后仍保留「待答复」，可在「待答复」查看。"
-                        : (progress === PROGRESS_FOLLOWING
-                            ? "结束后仍保留跟进中，可在「跟进中」查看。"
-                            : "结束后按现有「已回复」规则归类。")));
+                    : (progress === PROGRESS_FOLLOWING
+                        ? "结束后仍保留跟进中，可在「跟进中」查看。"
+                        : "结束后按现有「已回复」规则归类。"));
             return `
                 <div class="mailbox-suspend-completion-line" role="status" data-contact-id="${escapeText(contactId)}">
                     <div>
@@ -7241,7 +7296,6 @@
 
         function progressSavedMessage(status) {
             if (status === PROGRESS_FOLLOWING) return "已标记为跟进中";
-            if (status === PROGRESS_AWAITING_REPLY) return "已标记为待答复";
             if (status === PROGRESS_PROVIDED) return "已标记为已提供";
             return "已取消标记";
         }
@@ -11172,13 +11226,17 @@
                 return;
             }
             if (action === "mc-suspension") {
-                onSuspensionClick(data.contactId, button);
+                onSuspensionClick(data.contactId, button, HOLD_SUSPENDED);
+                return;
+            }
+            if (action === "mc-awaiting-reply") {
+                onSuspensionClick(data.contactId, button, HOLD_AWAITING_REPLY);
                 return;
             }
             if (action === "mc-suspension-edit-reason") {
                 if (!instance.auth.ready || instance.reasonForm.busy) return;
                 const view = suspensionViewForContact(data.contactId);
-                if (view.suspended) openReasonForm(data.contactId, button, true);
+                if (view.holdType) openReasonForm(data.contactId, button, true, view.holdType);
                 return;
             }
             if (action === "mc-suspension-reason-cancel") {

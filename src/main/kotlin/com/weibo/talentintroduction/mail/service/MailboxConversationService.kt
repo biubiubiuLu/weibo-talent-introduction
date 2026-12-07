@@ -288,7 +288,9 @@ class MailboxConversationService(
                 displaySuspendReason = displayState?.suspendReason,
                 reviewPendingCount = reviewPendingCounts[row.expertContactId] ?: 0L,
                 accessLevel = accessLevels.getValue(row.expertContactId),
-                ownDrafts = ownDrafts[row.expertContactId].orEmpty()
+                ownDrafts = ownDrafts[row.expertContactId].orEmpty(),
+                holdType = suspensionStates[row.expertContactId]?.holdType,
+                awaitingReply = suspensionStates[row.expertContactId]?.awaitingReply ?: false
             )
         }
         return ConversationListResponse(items, total, pageIndex, pageSize, reviewPendingTotal, filterCounts)

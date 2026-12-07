@@ -1293,10 +1293,13 @@ describe("02 · S-2 卡片/详情挂起入口", () => {
         assert.strictEqual(footer.querySelector('[data-action="mc-suspension"]').textContent, "挂起");
     });
 
-    it("未挂起且 N=0：不显示 footer", async () => {
+    it("未挂起且 N=0：仍可随时挂起或标记待答复", async () => {
         const ctx = await bootChat({ conversations: { items: [suspendExpert(1, { suspensionPendingCount: 0 })], total: 1 } });
-        const person = ctx.host.querySelector('.mc-person[data-contact-id="1"]');
-        assert.ok(!person.querySelector(".mailbox-suspend-card-footer"));
+        const footer = ctx.host.querySelector('.mc-person[data-contact-id="1"] .mailbox-suspend-card-footer');
+        assert.ok(footer);
+        assert.strictEqual(footer.querySelector(".mailbox-suspend-state").getAttribute("data-pending"), "false");
+        assert.strictEqual(footer.querySelector('[data-action="mc-suspension"]').textContent, "挂起");
+        assert.strictEqual(footer.querySelector('[data-action="mc-awaiting-reply"]').textContent, "待答复");
     });
 
     it("已挂起且 N>0：中性灰状态、data-pending=false、按钮为取消挂起", async () => {

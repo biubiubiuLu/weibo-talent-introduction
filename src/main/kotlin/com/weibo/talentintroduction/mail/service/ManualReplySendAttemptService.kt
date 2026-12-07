@@ -44,7 +44,8 @@ class ManualReplySendAttemptService(
     private val mailRecordRagFactRepository: MailRecordRagFactRepository? = null,
     // fast-p 03 (I-3)：排队任务与同步入口互斥的唯一读取点。只读仓储（不是 service），
     // 避免与 DelayedManualReplyService 形成构造环；未接线时同步行为逐字不变。
-    private val delayedManualReplyRepository: DelayedManualReplyRepository? = null
+    private val delayedManualReplyRepository: DelayedManualReplyRepository? = null,
+    private val mailboxSuspensionService: MailboxSuspensionService? = null
 ) {
     companion object {
         private val log = LoggerFactory.getLogger(ManualReplySendAttemptService::class.java)
@@ -795,6 +796,7 @@ class ManualReplySendAttemptService(
         delayedRef?.let { ref -> completeDelayedSuccess(ref, requireNotNull(lateSuccessJob)) }
         payload.draftSendRef?.let { requireNotNull(mailReplyDraftService).closeSent(it,attemptId,now) }
         if (review != null) reviewService().recordSendResult(review, attemptId, MailSendAttemptStatus.SENT, mailRecordId)
+        mailboxSuspensionService?.clearAwaitingReplyForContact(payload.contactId)
 
         return mailRecordId
     }
