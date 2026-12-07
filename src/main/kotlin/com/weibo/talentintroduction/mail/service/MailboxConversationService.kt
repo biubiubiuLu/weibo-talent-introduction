@@ -128,6 +128,7 @@ class MailboxConversationService(
         suspendedOnly: Boolean = false,
         /** 01 (T3/I-4)：只看当前用户已提供专家；默认 false 保持既有调用兼容。 */
         providedOnly: Boolean = false,
+        awaitingReplyOnly: Boolean = false,
         reviewPendingOnly: Boolean = false,
         expertScope: String = "ALL",
         accessLevel: String = "ALL",
@@ -185,6 +186,7 @@ class MailboxConversationService(
             keyword = keywordFilter,
             suspendedOnly = suspendedOnly,
             providedOnly = providedOnly,
+            awaitingReplyOnly = awaitingReplyOnly,
             reviewPendingOnly = reviewPendingOnly,
             expertScope = expertScope,
             accessLevel = accessLevel,

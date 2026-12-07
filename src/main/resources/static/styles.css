@@ -12748,6 +12748,7 @@ body.preview-available:not(.preview-docked) .preview-rail {
 .mailbox-progress-option:disabled{opacity:.45;cursor:not-allowed}
 @media(max-width:760px){.mail-chat.mobile-core-mailbox .mailbox-progress-status{min-height:44px;height:auto;white-space:nowrap}.mail-chat .mailbox-progress-card .mc-person-heading{min-height:44px}.mailbox-progress-option{min-height:44px}}
 /* mailbox-progress-contract:end */
+.mailbox-progress-status[data-progress=AWAITING_REPLY]{color:#1e40af;background:#eff4ff;border-color:#d3dff6}
 /* ── c5/S-1：深度发现审核容器与页签（仅 data-discovery-review 生效） ───────────── */
 #taskProgressModal[data-discovery-review="true"] .modal-content.task-modal {
     max-width: 1180px;

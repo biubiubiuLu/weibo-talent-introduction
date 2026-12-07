@@ -52,22 +52,24 @@
     const CHIP_DRAFTS = "drafts";
     const CHIP_PROVIDED = "provided";
     const CHIP_FOLLOWED = "followed";
+    const CHIP_AWAITING_REPLY = "awaitingReply";
     const CHIP_STALE = "stale";
     const CHIP_REPLIED = "replied";
     const CHIP_PENDING = "pending";
-    // 单行核心 Tab（草稿/跟进中/待处理/待追进）+「更多」收起其余分类（全部/已提供/已挂起/已回复/待确认）。
+    // 单行核心 Tab（草稿/跟进中/待处理/待答复）+「更多」收起其余分类（全部/待追进/已提供/已挂起/已回复/待确认）。
     const CHIP_SUSPENDED = "suspended";
     const CHIP_UNMATCHED = "unmatched";
 
-    const PRIMARY_CHIP_KEYS = [CHIP_DRAFTS, CHIP_FOLLOWED, CHIP_PENDING, CHIP_STALE];
-    const MORE_CHIP_KEYS = [CHIP_ALL, CHIP_PROVIDED, CHIP_SUSPENDED, CHIP_REPLIED, CHIP_UNMATCHED];
+    const PRIMARY_CHIP_KEYS = [CHIP_DRAFTS, CHIP_FOLLOWED, CHIP_PENDING, CHIP_AWAITING_REPLY];
+    const MORE_CHIP_KEYS = [CHIP_ALL, CHIP_STALE, CHIP_PROVIDED, CHIP_SUSPENDED, CHIP_REPLIED, CHIP_UNMATCHED];
 
     const FILTER_CHIPS = [
         { key: CHIP_DRAFTS, label: "草稿" },
         { key: CHIP_FOLLOWED, label: "跟进中" },
         { key: CHIP_PENDING, label: "待处理" },
-        { key: CHIP_STALE, label: "待追进" },
+        { key: CHIP_AWAITING_REPLY, label: "待答复" },
         { key: CHIP_ALL, label: "全部" },
+        { key: CHIP_STALE, label: "待追进" },
         { key: CHIP_PROVIDED, label: "已提供" },
         { key: CHIP_SUSPENDED, label: "已挂起" },
         { key: CHIP_REPLIED, label: "已回复" },
@@ -77,17 +79,19 @@
     // Tab 专家数计数 span（待处理/已挂起）；不可用时隐藏，绝不伪造 0。
     const CHIP_COUNT_KEYS = [CHIP_PENDING, CHIP_SUSPENDED];
 
-    // 02（I-1）：progressStatus 三态唯一真值（NONE=未标记）。旧响应完全缺字段才可从
+    // 02（I-1）：progressStatus 四态唯一真值（NONE=未标记）。旧响应完全缺字段才可从
     // followed 派生；字段存在但非法一律显示「状态不可用」，不冒充 NONE。
     const PROGRESS_NONE = "NONE";
     const PROGRESS_FOLLOWING = "FOLLOWING";
+    const PROGRESS_AWAITING_REPLY = "AWAITING_REPLY";
     const PROGRESS_PROVIDED = "PROVIDED";
-    const PROGRESS_STATUSES = [PROGRESS_NONE, PROGRESS_FOLLOWING, PROGRESS_PROVIDED];
+    const PROGRESS_STATUSES = [PROGRESS_NONE, PROGRESS_FOLLOWING, PROGRESS_AWAITING_REPLY, PROGRESS_PROVIDED];
     // 02（S-2/I-1）：标签与菜单项的唯一真值表；取消均写 NONE，绝不出现「进入跟进/进入提供」。
     const PROGRESS_MENU = {
-        [PROGRESS_NONE]: { label: "未标记", options: [[PROGRESS_FOLLOWING, "跟进中"], [PROGRESS_PROVIDED, "已提供"]] },
-        [PROGRESS_FOLLOWING]: { label: "跟进中", options: [[PROGRESS_NONE, "取消跟进"], [PROGRESS_PROVIDED, "已提供"]] },
-        [PROGRESS_PROVIDED]: { label: "已提供", options: [[PROGRESS_FOLLOWING, "跟进中"], [PROGRESS_NONE, "取消提供"]] }
+        [PROGRESS_NONE]: { label: "未标记", options: [[PROGRESS_FOLLOWING, "跟进中"], [PROGRESS_AWAITING_REPLY, "待答复"], [PROGRESS_PROVIDED, "已提供"]] },
+        [PROGRESS_FOLLOWING]: { label: "跟进中", options: [[PROGRESS_AWAITING_REPLY, "待答复"], [PROGRESS_PROVIDED, "已提供"], [PROGRESS_NONE, "取消跟进"]] },
+        [PROGRESS_AWAITING_REPLY]: { label: "待答复", options: [[PROGRESS_FOLLOWING, "跟进中"], [PROGRESS_PROVIDED, "已提供"], [PROGRESS_NONE, "取消待答复"]] },
+        [PROGRESS_PROVIDED]: { label: "已提供", options: [[PROGRESS_FOLLOWING, "跟进中"], [PROGRESS_AWAITING_REPLY, "待答复"], [PROGRESS_NONE, "取消提供"]] }
     };
     const PROGRESS_INVALID_LABEL = "状态不可用";
 
@@ -788,6 +792,7 @@
 
     function chipParams(chip) {
         if (chip === CHIP_PROVIDED) return { providedOnly: true };
+        if (chip === CHIP_AWAITING_REPLY) return { awaitingReplyOnly: true };
         if (chip === CHIP_FOLLOWED) return { followed: true };
         if (chip === CHIP_STALE) return { staleFollowUpOnly: true };
         if (chip === CHIP_REPLIED) return { repliedOnly: true };
@@ -2546,6 +2551,7 @@
             if (q) params.set("q", q);
             const chipValues = chipParams(chipOverride != null ? chipOverride : instance.chip);
             if (chipValues.providedOnly) params.set("providedOnly", "true");
+            if (chipValues.awaitingReplyOnly) params.set("awaitingReplyOnly", "true");
             if (chipValues.followed) params.set("followed", "true");
             if (chipValues.staleFollowUpOnly) params.set("staleFollowUpOnly", "true");
             if (chipValues.repliedOnly) params.set("repliedOnly", "true");
@@ -3641,7 +3647,9 @@
                     ? "已取消挂起，回到「待处理」"
                     : (progress === PROGRESS_PROVIDED
                         ? "已结束挂起，可在「已提供」查看"
-                        : (progress === PROGRESS_FOLLOWING ? "已结束挂起，可在「跟进中」查看" : "已结束挂起")),
+                        : (progress === PROGRESS_AWAITING_REPLY
+                            ? "已结束挂起，可在「待答复」查看"
+                            : (progress === PROGRESS_FOLLOWING ? "已结束挂起，可在「跟进中」查看" : "已结束挂起"))),
                 "ok"
             );
             returnToMobileList();
@@ -3650,7 +3658,9 @@
                 ? CHIP_PENDING
                 : (progress === PROGRESS_PROVIDED
                     ? CHIP_PROVIDED
-                    : (progress === PROGRESS_FOLLOWING ? CHIP_FOLLOWED : CHIP_REPLIED));
+                    : (progress === PROGRESS_AWAITING_REPLY
+                        ? CHIP_AWAITING_REPLY
+                        : (progress === PROGRESS_FOLLOWING ? CHIP_FOLLOWED : CHIP_REPLIED)));
             instance.chip = nextChip;
             instance.chipUserTouched = true;
             freezeDefaultProbe();
@@ -3793,9 +3803,11 @@
                 ? "会话仍保留在「已挂起」，可随时结束。"
                 : (progress === PROGRESS_PROVIDED
                     ? "结束后仍保留「已提供」，可在「已提供」查看。"
-                    : (progress === PROGRESS_FOLLOWING
-                        ? "结束后仍保留跟进中，可在「跟进中」查看。"
-                        : "结束后按现有「已回复」规则归类。"));
+                    : (progress === PROGRESS_AWAITING_REPLY
+                        ? "结束后仍保留「待答复」，可在「待答复」查看。"
+                        : (progress === PROGRESS_FOLLOWING
+                            ? "结束后仍保留跟进中，可在「跟进中」查看。"
+                            : "结束后按现有「已回复」规则归类。")));
             return `
                 <div class="mailbox-suspend-completion-line" role="status" data-contact-id="${escapeText(contactId)}">
                     <div>
@@ -7229,6 +7241,7 @@
 
         function progressSavedMessage(status) {
             if (status === PROGRESS_FOLLOWING) return "已标记为跟进中";
+            if (status === PROGRESS_AWAITING_REPLY) return "已标记为待答复";
             if (status === PROGRESS_PROVIDED) return "已标记为已提供";
             return "已取消标记";
         }

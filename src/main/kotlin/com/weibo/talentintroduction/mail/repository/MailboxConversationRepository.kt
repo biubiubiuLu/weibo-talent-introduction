@@ -97,6 +97,8 @@ class MailboxConversationRepository(
         val suspendedOnly: Boolean = false,
         /** 01 (I-4)：只看当前用户的“已提供”专家；与 followed 同层 AND（同传得空集）。 */
         val providedOnly: Boolean = false,
+        /** 只看当前用户的“待答复”专家；与 followed/providedOnly 同层 AND（同传得空集）。 */
+        val awaitingReplyOnly: Boolean = false,
         val reviewPendingOnly: Boolean = false,
         val expertScope: String = "ALL",
         val accessLevel: String = "ALL",
@@ -241,7 +243,7 @@ class MailboxConversationRepository(
     fun reviewPendingTotal(username: String, filter: ConversationFilter): Long {
         if (MailReadOnlyPolicy.isReader(username) || filter.accountCodes.isEmpty()) return 0L
         val scope = filter.copy(
-            followed = false, providedOnly = false, repliedOnly = false,
+            followed = false, providedOnly = false, awaitingReplyOnly = false, repliedOnly = false,
             pendingOnly = false, waitingReply = false, suspendedOnly = false,
             staleFollowUpOnly = false, staleFollowUpCutoff = null
         )
@@ -388,7 +390,8 @@ class MailboxConversationRepository(
             "u.expert_contact_id DESC"
         )
         val pendingFirst = if (filter.followed || filter.repliedOnly || filter.pendingOnly ||
-            filter.waitingReply || filter.suspendedOnly || filter.providedOnly || filter.staleFollowUpOnly
+            filter.waitingReply || filter.suspendedOnly || filter.providedOnly ||
+            filter.awaitingReplyOnly || filter.staleFollowUpOnly
         ) {
             emptyList()
         } else {
@@ -970,6 +973,13 @@ class MailboxConversationRepository(
                    AND ef_provided.expert_contact_id = u.expert_contact_id
                    AND ef_provided.progress_status = 'PROVIDED'))
         """.trimIndent()
+        clauses += """
+            (:awaitingReplyOnly = 0 OR EXISTS (
+                SELECT 1 FROM expert_follow ef_awaiting
+                 WHERE ef_awaiting.username = :username
+                   AND ef_awaiting.expert_contact_id = u.expert_contact_id
+                   AND ef_awaiting.progress_status = 'AWAITING_REPLY'))
+        """.trimIndent()
         // 01 (I-4)：挂起归类与关注/待处理同层，OR 组外再 AND（q/followed 不可被绕过）。
         // suspendedOnly=true 用 EXISTS（有行）；待处理/已回复用 NOT EXISTS（无当前用户挂起行）。
         // 同传相互冲突条件按 AND 得空集，不隐藏改写参数。
@@ -1093,6 +1103,7 @@ class MailboxConversationRepository(
             .addValue("q", filter.q?.takeIf { it.isNotBlank() })
             .addValue("followed", if (filter.followed) 1 else 0)
             .addValue("providedOnly", if (filter.providedOnly) 1 else 0)
+            .addValue("awaitingReplyOnly", if (filter.awaitingReplyOnly) 1 else 0)
             .addValue("startTime", filter.startTime)
             .addValue("endTime", filter.endTime)
             .addValue("subject", filter.subject?.takeIf { it.isNotBlank() })

@@ -345,6 +345,7 @@ class MailboxConversationController(
         @RequestParam(defaultValue = "false") suspendedOnly: Boolean,
         /** 01 (T3/I-4)：只看已提供三态标记的专家；默认 false 保持既有调用兼容。 */
         @RequestParam(defaultValue = "false") providedOnly: Boolean,
+        @RequestParam(defaultValue = "false") awaitingReplyOnly: Boolean = false,
         @RequestParam(defaultValue = "false") reviewPendingOnly: Boolean = false,
         @RequestParam(defaultValue = "ALL") expertScope: String = "ALL",
         @RequestParam(defaultValue = "ALL") accessLevel: String = "ALL",
@@ -370,6 +371,7 @@ class MailboxConversationController(
         size = size,
         suspendedOnly = suspendedOnly,
         providedOnly = providedOnly,
+        awaitingReplyOnly = awaitingReplyOnly,
         reviewPendingOnly = reviewPendingOnly,
         expertScope = expertScope,
         accessLevel = accessLevel,

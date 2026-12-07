@@ -462,7 +462,7 @@ describe("server drafts S-1/S-2/S-3/S-4 frozen DOM and CSS", () => {
         for (const rule of rules) assert.equal(css.split(rule).length - 1, 1, rule);
         const server = H.createDraftServer(), ctx = await boot(server);
         const filters = ctx.host.querySelector(".mc-filters"); assert.equal(filters.className, "mc-filters");
-        assert.deepEqual(json(filters.querySelectorAll(".mc-filter").map((el) => el.dataset.chip).slice(0, 4)), ["drafts", "followed", "pending", "stale"]);
+        assert.deepEqual(json(filters.querySelectorAll(".mc-filter").map((el) => el.dataset.chip).slice(0, 4)), ["drafts", "followed", "pending", "awaitingReply"]);
         assert.equal(ctx.host.querySelector('[data-role="draft-total"]').textContent, "0");
         const row = status(ctx).parentNode;
         assert.equal(row.className, "mailbox-draft-status-row"); assert.equal(status(ctx).getAttribute("role"), "status");

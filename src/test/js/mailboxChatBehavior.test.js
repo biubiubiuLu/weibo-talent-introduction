@@ -1573,10 +1573,10 @@ describe("mailbox chat mount + S-1 skeleton + S-7 expert tag rows", () => {
         assert.ok(ctx.host.querySelector('section.mc-conversation[aria-label="专家往来信件"]'));
         assert.ok(ctx.host.querySelector('.mc-search-row input[aria-label="搜索专家"]'));
         const chips = ctx.host.querySelectorAll(".mc-filter");
-        assert.deepStrictEqual(chips.map((chip) => chip.dataset.chip), ["drafts", "followed", "pending", "stale", "all", "provided", "suspended", "replied", "unmatched"]);
+        assert.deepStrictEqual(chips.map((chip) => chip.dataset.chip), ["drafts", "followed", "pending", "awaitingReply", "all", "stale", "provided", "suspended", "replied", "unmatched"]);
         assert.deepStrictEqual(
             chips.map((chip) => chip.textContent.replace(/\d+/g, "")),
-            ["草稿", "跟进中", "待处理", "待追进", "全部", "已提供", "已挂起", "已回复", "待确认"]
+            ["草稿", "跟进中", "待处理", "待答复", "全部", "待追进", "已提供", "已挂起", "已回复", "待确认"]
         );
         assert.strictEqual(chips.find((chip) => chip.dataset.chip === "pending").getAttribute("aria-pressed"), "true", "普通首次进入默认待处理（total>0）");
         const popover = ctx.host.querySelector("#mcFilterPopover");
@@ -2949,7 +2949,9 @@ describe("02 · 三态状态菜单（I-1/I-2/I-3/I-5）", () => {
             assert.strictEqual(progressButton(ctx, 1).getAttribute("aria-expanded"), "true");
             assert.strictEqual(ctx.doc.activeElement, options[1], "首项禁用时聚焦下一可用项");
             keyEvent(ctx.doc.activeElement, "ArrowDown");
-            assert.strictEqual(ctx.doc.activeElement, options[1], "键盘导航跳过禁用项");
+            assert.strictEqual(ctx.doc.activeElement, options[2], "键盘导航移动到下一可用项");
+            keyEvent(ctx.doc.activeElement, "ArrowDown");
+            assert.strictEqual(ctx.doc.activeElement, options[1], "键盘导航循环时跳过禁用项");
             keyEvent(ctx.doc.activeElement, "Escape");
             assert.strictEqual(menu.hidden, true);
             assert.strictEqual(ctx.doc.activeElement, progressButton(ctx, 1));
@@ -2975,25 +2977,35 @@ describe("02 · 三态状态菜单（I-1/I-2/I-3/I-5）", () => {
         assert.strictEqual(progressButton(ctx, 1).textContent, "未标记");
         // NONE → FOLLOWING
         openMenu(ctx, 1);
-        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["跟进中", "已提供"]);
+        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["跟进中", "待答复", "已提供"]);
         click(progressOption(ctx, 1, "FOLLOWING"));
         await flush();
         assert.strictEqual(progressButton(ctx, 1).textContent, "跟进中");
-        // FOLLOWING → PROVIDED
+        // FOLLOWING → AWAITING_REPLY
         openMenu(ctx, 1);
-        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["取消跟进", "已提供"]);
+        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["待答复", "已提供", "取消跟进"]);
+        click(progressOption(ctx, 1, "AWAITING_REPLY"));
+        await flush();
+        assert.strictEqual(progressButton(ctx, 1).textContent, "待答复");
+        // AWAITING_REPLY → PROVIDED
+        openMenu(ctx, 1);
+        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["跟进中", "已提供", "取消待答复"]);
         click(progressOption(ctx, 1, "PROVIDED"));
         await flush();
         assert.strictEqual(progressButton(ctx, 1).textContent, "已提供");
-        // PROVIDED → NONE
+        // PROVIDED → AWAITING_REPLY → NONE
         openMenu(ctx, 1);
-        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["跟进中", "取消提供"]);
+        assert.deepStrictEqual(progressMenuLabels(ctx, 1), ["跟进中", "待答复", "取消提供"]);
+        click(progressOption(ctx, 1, "AWAITING_REPLY"));
+        await flush();
+        assert.strictEqual(progressButton(ctx, 1).textContent, "待答复");
+        openMenu(ctx, 1);
         click(progressOption(ctx, 1, "NONE"));
         await flush();
         assert.strictEqual(progressButton(ctx, 1).textContent, "未标记");
 
         const puts = ctx.calls.api.filter((entry) => entry.url.endsWith("/progress-status"));
-        assert.deepStrictEqual(puts.map((entry) => JSON.parse(entry.body).status), ["FOLLOWING", "PROVIDED", "NONE"]);
+        assert.deepStrictEqual(puts.map((entry) => JSON.parse(entry.body).status), ["FOLLOWING", "AWAITING_REPLY", "PROVIDED", "AWAITING_REPLY", "NONE"]);
         puts.forEach((entry) => assert.deepStrictEqual(Object.keys(JSON.parse(entry.body)), ["status"], "body 仅含 status"));
         assert.ok(!ctx.calls.api.some((entry) => /\/follow$/.test(entry.url)), "不再调用旧 follow 端点");
         assert.ok(!progressMenuLabels(ctx, 1).some((label) => /进入/.test(label)), "菜单无「进入」字样");
@@ -3713,10 +3725,10 @@ describe("待匹配 Tab：第七 chip、请求契约与邮件级列表", () => {
     it("S-1：七个 tab 顺序/anchor 固定，待匹配只请求 unmatched-inbound（offset=page*20、无专家参数）", async () => {
         const ctx = await bootChat({ conversations, unmatched: { records: [unmatchedMail(901)], totalCount: 1 } });
         const chips = ctx.host.querySelectorAll(".mc-filter");
-        assert.deepStrictEqual(chips.map((chip) => chip.dataset.chip), ["drafts", "followed", "pending", "stale", "all", "provided", "suspended", "replied", "unmatched"]);
+        assert.deepStrictEqual(chips.map((chip) => chip.dataset.chip), ["drafts", "followed", "pending", "awaitingReply", "all", "stale", "provided", "suspended", "replied", "unmatched"]);
         assert.deepStrictEqual(
             chips.map((chip) => chip.textContent.replace(/\d+/g, "")),
-            ["草稿", "跟进中", "待处理", "待追进", "全部", "已提供", "已挂起", "已回复", "待确认"]
+            ["草稿", "跟进中", "待处理", "待答复", "全部", "待追进", "已提供", "已挂起", "已回复", "待确认"]
         );
         const pendingChip = chipButton(ctx, "pending");
         const unmatchedChip = chipButton(ctx, "unmatched");
@@ -7635,22 +7647,22 @@ it("refresh during initial message load does not invalidate the scaffold owner",
 });
 
 describe("单行四核心 Tab + 更多下拉 + 待追进 Tab", () => {
-    it("外层仅显示 草稿/跟进中/待处理/待追进 + 更多，其余 5 项收进更多菜单", async () => {
+    it("外层仅显示 草稿/跟进中/待处理/待答复 + 更多，其余 6 项（含待追进）收进更多菜单", async () => {
         const ctx = await bootChat({ conversations: { items: [expertA()], total: 1 } });
         const primary = ctx.host.querySelectorAll(".mailbox-tabs-bar .mc-filter.mailbox-tab-primary");
-        assert.deepStrictEqual(primary.map((btn) => btn.dataset.chip), ["drafts", "followed", "pending", "stale"]);
+        assert.deepStrictEqual(primary.map((btn) => btn.dataset.chip), ["drafts", "followed", "pending", "awaitingReply"]);
         assert.deepStrictEqual(
             primary.map((btn) => btn.textContent.replace(/\d+/g, "")),
-            ["草稿", "跟进中", "待处理", "待追进"]
+            ["草稿", "跟进中", "待处理", "待答复"]
         );
 
         const moreMenu = ctx.host.querySelector("#mcMoreChipsMenu");
         assert.ok(moreMenu && moreMenu.hidden === true, "更多菜单默认收起");
         const secondary = moreMenu.querySelectorAll(".mc-filter.mailbox-tab-more-item");
-        assert.deepStrictEqual(secondary.map((btn) => btn.dataset.chip), ["all", "provided", "suspended", "replied", "unmatched"]);
+        assert.deepStrictEqual(secondary.map((btn) => btn.dataset.chip), ["all", "stale", "provided", "suspended", "replied", "unmatched"]);
         assert.deepStrictEqual(
             secondary.map((btn) => btn.textContent.replace(/\d+/g, "")),
-            ["全部", "已提供", "已挂起", "已回复", "待确认"]
+            ["全部", "待追进", "已提供", "已挂起", "已回复", "待确认"]
         );
 
         const moreBtn = ctx.host.querySelector('[data-action="mc-more-chips"]');
@@ -7658,6 +7670,13 @@ describe("单行四核心 Tab + 更多下拉 + 待追进 Tab", () => {
         assert.strictEqual(moreBtn.getAttribute("aria-expanded"), "false");
         assert.strictEqual(moreBtn.getAttribute("data-has-active"), "false");
         assert.strictEqual(moreBtn.querySelector('[data-role="more-chips-label"]').textContent, "更多");
+
+        click(chipButton(ctx, "awaitingReply"));
+        await flush();
+        const awaitingQ = queryOf(lastConversationsRequest(ctx).url);
+        assert.strictEqual(awaitingQ.get("awaitingReplyOnly"), "true");
+        assert.strictEqual(awaitingQ.get("followed"), null);
+        assert.strictEqual(awaitingQ.get("providedOnly"), null);
         ctx.api.unmount();
     });
 

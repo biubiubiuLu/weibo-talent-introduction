@@ -976,7 +976,7 @@
                 appendText(identity, scheduleText(selected.contactId), "mc-reader-schedule");
                 var badges = makeNode(doc, "div", "mc-reader-badges"); inlineInfo.appendChild(badges);
                 [catalogLabel(global.operatorStatusOptions, selected.operatorStatus), catalogLabel(global.indexLevelOptions, selected.currentIndexLevel),
-                    { NONE: "未标记", FOLLOWING: "跟进中", PROVIDED: "已提供" }[selected.progressStatus]].filter(Boolean).forEach(function (text) { appendText(badges, text, "mc-badge"); });
+                    { NONE: "未标记", FOLLOWING: "跟进中", AWAITING_REPLY: "待答复", PROVIDED: "已提供" }[selected.progressStatus]].filter(Boolean).forEach(function (text) { appendText(badges, text, "mc-badge"); });
                 appendExpertTags(doc, badges, selected.expertTags);
                 appendText(inlineInfo, pendingText(selected));
                 if (readInfo.contactId === String(selected.contactId)) {

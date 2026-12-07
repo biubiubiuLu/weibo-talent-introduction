@@ -6,16 +6,17 @@ import org.springframework.stereotype.Service
 import java.time.LocalDateTime
 
 /**
- * 收发件箱三态标记（I-1）：
+ * 收发件箱四态标记（I-1）：
  *
  * - `FOLLOWING`：跟进中（原“关注”的新语义，唯一持久化为行值 FOLLOWING）。
  * - `PROVIDED`：已提供（人工标记，不表示系统已上传/发送材料）。
+ * - `AWAITING_REPLY`：待答复（人工标记，可与跟进中/已提供互相切换）。
  * - `NONE`：未标记，**不是**可存储的行值 —— 只有“无行”才代表 NONE。
  *
  * 该枚举是 API 与持久化共享的唯一状态词汇；`expert_follow.progress_status`
- * 只允许落库 FOLLOWING / PROVIDED 两者之一。
+ * 只允许落库 FOLLOWING / PROVIDED / AWAITING_REPLY 之一。
  */
-enum class MailboxProgressStatus { NONE, FOLLOWING, PROVIDED }
+enum class MailboxProgressStatus { NONE, FOLLOWING, PROVIDED, AWAITING_REPLY }
 
 /** I-3：关注操作结果（PUT=true / DELETE=false，均幂等；从不 toggle）。 */
 data class FollowResult(val followed: Boolean)
