@@ -10635,11 +10635,13 @@
 
         function canCurrentDraftSendForRestrictedAdmin(draftOverride) {
             if (!isRestrictedAdmin()) return true;
-            const draft = draftOverride !== undefined ? draftOverride : currentDraft();
+            const meeting = draftOverride !== undefined
+                ? (draftOverride && draftOverride.meeting ? draftOverride.meeting : null)
+                : manualMeetingSnapshot();
             return Boolean(
-                draft && draft.meeting && draft.meeting.state === "ready" &&
-                draft.meeting.preview && draft.meeting.preview.attachment &&
-                draft.meeting.preview.attachment.sha256
+                meeting && meeting.state === "ready" &&
+                meeting.preview && meeting.preview.attachment &&
+                meeting.preview.attachment.sha256
             );
         }
 

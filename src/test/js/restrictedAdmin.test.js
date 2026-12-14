@@ -43,6 +43,8 @@ test("mailbox-chat.js shows updatedByUsername and restricts sending to ready mee
     assert.ok(mailboxChatJs.includes("item.updatedByUsername"));
     assert.ok(mailboxChatJs.includes("rec.detail.updatedByUsername"));
     assert.ok(mailboxChatJs.includes("function canCurrentDraftSendForRestrictedAdmin"));
+    assert.ok(!mailboxChatJs.includes("currentDraft()"), "must use manualMeetingSnapshot(), not non-existent currentDraft()");
+    assert.ok(mailboxChatJs.includes("manualMeetingSnapshot()"));
     assert.ok(mailboxChatJs.includes("发送会议邀请"));
     assert.ok(mailboxChatJs.includes("当前账号仅允许更新草稿或发送会议邀请，不允许普通人工发送"));
 });
