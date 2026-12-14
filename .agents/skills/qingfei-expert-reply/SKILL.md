@@ -48,8 +48,20 @@ description: Use when drafting, refining, or saving email replies to overseas ex
    - **已收到专家 CV 后的回复（两分支固定流程）**：
      - 若专家仅发来 CV、**无其他提问或特殊要求**：简短确认收到 CV 后，直接使用标准推进话术（按专长匹配企业 + 预计 2027 年 3 月开放申报窗口、未来几周内发送潜在企业信息与初步合作方案 + 请耐心留意后续邮件）。
      - 若专家发来 CV 同时**提出其他问题或要求**（如隐私保密授权、合作条件说明等）：**先逐条回应专家的其他内容，再接上述标准推进话术**。
+     - 若专家在收到 CV 确认函后主动回信询问“期间是否还需要其他材料/信息”：可顺势以**列表形式**邀请其在方便时补充研究相关材料（如代表性论文、项目简介或经历、荣誉奖项证明及其他研究成果亮点），并说明这既能帮助我方更深入了解其研究，也能让潜在中国合作企业对其更感兴趣。
    - **专家因时间不足婉拒的温和澄清策略**：若专家以“目前太忙 / 时间不够 / 以后再说”婉拒，在充分尊重其决定的前提下，可温和补充低负担时间线供其参考：**申报预计从 2027 年 3 月开始、11 月出结果，获批后有长达两年的时间决定是否正式签约，正式签约前全程可在线上进行**（保持零压力，不强行纠缠）。
    - **专家直接提出约视频会议（2026-12-02 订正）**：若专家回信直接表达希望开会沟通，**不要在邮件中附带 `Qiming_Program_Information.pdf` 附件，也无需在正文中展开项目介绍**，改为说明将在 **Zoom 视频会议**中详细介绍项目；提供候选时间时优先按**北京时间 20:00–22:00** 换算为专家所在时区给出（方便专家确认后发送 Zoom 会议邀请）。
+   - **已推送匹配企业且专家反馈满意后的推进（2026-12-08 新增）**：先确认收到的补充材料（如 CV），请专家明确确认是否愿意以该企业作为申报启明计划的合作载体；若距前期开会或项目介绍已过较长时间，主动在附件中重新附上 `Qiming_Program_Information.pdf` 供其回顾；同时列出正式申报材料清单（按 Q26，已收到的材料可剔除）并说明可陆续/分批提供，欢迎就项目或合作企业提出任何疑问。
+   - **疑似带 PDF 附件邮件被机构邮箱过滤（2026-12-10 新增）**：若此前已发送带 `Qiming_Program_Information.pdf` 附件的邮件，专家在收到无附件跟进邮件后仍索要项目详情，先发一封**无附件**确认邮件，询问是否收到此前带 PDF 附件的邮件并提示可能被邮箱安全系统过滤，同时提供“重新发送（或发至专家指定其他邮箱）”与“直接安排简短 Zoom 视频会议介绍项目并答疑”两个选项。
+   - **企业匹配方案推送邮件（2026-12-08 订正，附企业介绍 PPT + 初步合作方案 PDF）**：
+     - **开篇定位明确**：直接说明“我们已经为您匹配到一家合作企业——[企业名称]，作为申报国家级人才计划的合作对象”（`we have matched you with a partner company—[Company]—as the partner company for your application to China's national-level talent program`），不要使用“初步匹配到潜在企业”等弱化措辞，随后简明点出企业核心平台与专家研究专长的契合点；
+     - **正文简洁不重复**：附企业官网纯原始 URL（单独成行、无末尾标点）及两份附件（企业介绍 PPT + 初步技术合作方案 PDF）的简明说明，**不在邮件正文中重复展开已在 PDF 末尾写明的「启明计划申报阶段说明」**；
+     - **结尾推进明确且留有弹性**：礼貌邀请专家审阅附件材料，确认是否愿意推进下一步申报工作，并明确表示若对目标企业不满意或有任何问题均可随时联系（`Please review the attached materials about the company and let us know if you would like to proceed with the next steps of the application. If you are not satisfied with the proposed company or have any questions, please feel free to reach out to us.`）。
+     - **批量同阶段邮件表达差异化（2026-12-08 订正）**：向多位专家批量起草企业匹配方案推送邮件（或同阶段跟进邮件）时，**保持核心业务信息与合规红线一致，但每封邮件必须在开场白、行文语态、段落结构、附件呈现方式（自然段落融入 / 短破折号 / 简明序号）与结尾句式上做明显差异化**，贴合专家身份语境，避免模板化“群发感”并降低反垃圾邮件风控。
+   - **未开会专家多企业初推邮件（默认无附件轻装版，2026-12-14 订正）**：
+     - **前置必查并主动汇报专家历史要求**：起草企业推送或约会邮件前，必须先全量核查该专家的全部历史来信（INBOUND）；**如果专家在历史回信中明确提到希望匹配的具体企业方向、已圈定过的企业或特殊合作意向（如寻找全职/博后、仅远程不移居、严格保密等），必须主动向用户明确汇报**，再按用户指示匹配或调整；若无特别要求，再按标准流程直接输出。
+     - **标准 4 段结构顺序**：① **开篇约会前置**（说明“我们目前的企业匹配工作已经开始，为了更好地推进下一步工作，我们希望和您进行一次 Zoom 视频会议，针对项目的细节以及您对合作企业的具体看法和要求做一个详细的了解”）；② **紧接推荐时间**（以北京时间 09:00–22:00 换算为专家当地时区时段，**英文仅写专家本地时区**、不写北京时间、不强调“对双方合适”，只说该时段对我方友好、若不方便可由专家给时间我方愿按其时间安排；**中文翻译须标明对应北京时间**）；③ **再列 3 家推荐企业清单**（简洁写明企业名称、城市、核心主业/与专家契合点 + 独立成行的官网纯 URL，不强调“江苏省”地域标签；**企业列表不加 `1./2./3.`、`First/Second/Third`、`[Company 1]` 或项目符号前缀，直接以企业名称自然分段呈现**）；④ **简洁收尾**（自然礼貌的“期待您的回复”结尾语）。
+     - **默认不挂多份 PPT 附件**：面向尚未开会的专家首次推介多家备选企业时，**不在邮件中直接挂载多个 `.pptx` 附件**（降低高校邮箱反垃圾/安全网关拦截风险并减少专家阅读负担），详细企业简介留作 Zoom 会上演示或专家对某一家感兴趣后按需单发（单发优先转 PDF）；已开过会锁定单一企业推进申报时，再附正式企业简介与初步合作方案。
 
 #### 模式 B：用户输入中文回复或修改意见（人工中文优先 + 沉淀提炼模式）
 当用户直接给出中文回复内容、核心意思或某几条口径修正时：
@@ -69,7 +81,7 @@ description: Use when drafting, refining, or saving email replies to overseas ex
 1. **硬性门禁**：拟好或修改好英文草稿后，**绝不能自动写回后台草稿**。在回复末尾简短询问用户是否确认将该版本写入收发件箱草稿（或继续微调）。
 2. 只有当用户明确回复确认指令（如“确认更新草稿”、“写入系统草稿”、“保存草稿”）时，才执行写入：
    - 写入前核对目标：`contactId`、草稿类型（有待处理来信时为 `INBOUND` + 对应 `processingId` + `accountScope`；无来信跟进时为 `OUTBOUND` + `accountScope`）、沿用主题 `subject`。
-   - 将确认好的纯文本正文写入临时文件并调用：
+   - 将确认好的纯文本正文写入临时文件并调用（如需一并挂载本地附件，可重复传 `--attach "<FILE_PATH>"`，自动通过 `POST /api/mail/conversations/{contactId}/outbound-attachments` 上传并写入草稿）：
      ```bash
      python3 /Users/lukai/IdeaProjects/weibo-talent-introduction/.agents/skills/qingfei-expert-reply/scripts/mailbox_bot.py save-draft \
        --contact-id <ID> \
@@ -77,7 +89,8 @@ description: Use when drafting, refining, or saving email replies to overseas ex
        --processing-id <PID_OR_0> \
        --account-scope "<ACCOUNT_CODE>" \
        --subject "<SUBJECT>" \
-       --body-file "<TEMP_BODY_TXT>"
+       --body-file "<TEMP_BODY_TXT>" \
+       [--attach "<FILE_1>" --attach "<FILE_2>" | --clear-attachments]
      ```
    - 脚本会自动先读取当前草稿版本（`expectedVersion`）并保留已有附件（`outboundAttachmentDraft`）与会议块（`meeting`），再通过 `PUT /api/mail/mailbox/drafts/target` 保存。
    - 若返回 `409`（版本冲突或已在发送队列中），如实告知用户原因及当前后台草稿状态，绝不强行覆盖。
@@ -105,7 +118,7 @@ description: Use when drafting, refining, or saving email replies to overseas ex
    ```text
    Please feel free to reach out if you have any other questions.
    ```
-6. **沿用上下文身份**：保持与该专家历史线程一致的邮件主题（`Re: ...`）和发件人署名（如 `WuWei`、`LiLei` + `Qingfei Tech Talent Team`）。
+6. **沿用上下文身份，且禁止开场白猜测专家所在地名**：保持与该专家历史线程一致的邮件主题（`Re: ...`）和发件人署名（如 `WuWei`、`LiLei` + `Qingfei Tech Talent Team`）；**禁止在开场白中猜测专家当前所在地名进行问候**（如 `in Budapest` / `in Jeddah` / `in Tehran` / `in Brazil`），统一使用不带地名的自然问候语，避免专家出差、访学或变更工作地时产生尴尬。
 7. **严禁越界承诺**：
    - 不把“100 万个人补贴”写成无条件获批即刻到账（保留“subject to a successful application and the applicable program conditions”或对应落地条件）；
    - 不把针对特定专家的个案承诺（如报销改稿费、加速特殊通道）泛化给其他专家；

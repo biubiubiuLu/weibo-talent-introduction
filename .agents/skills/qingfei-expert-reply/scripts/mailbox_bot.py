@@ -10,9 +10,11 @@ Safety boundaries:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import http.cookiejar
 import json
+import mimetypes
 import os
 import pathlib
 import re
@@ -20,6 +22,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from typing import Any, Dict, List, Optional
 
 
@@ -97,7 +100,7 @@ def _pick(source: Optional[Dict[str, Any]], keys: List[str]) -> Dict[str, Any]:
     return {k: source[k] for k in keys if k in source and source[k] is not None}
 
 
-def sanitize_context(raw_ctx: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def sanitize_context(raw_ctx: Optional[Dict[str, Any]], fallback_recipient: Optional[str] = None) -> Dict[str, Any]:
     """Keep only fields accepted by MailReplyDraftContextCodec (FAIL_ON_UNKNOWN_PROPERTIES=true)."""
     ctx = raw_ctx if isinstance(raw_ctx, dict) else {}
     raw_att = ctx.get("outboundAttachmentDraft")
@@ -176,7 +179,7 @@ def sanitize_context(raw_ctx: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     anchor = ctx.get("followUpAnchorMailRecordId")
     return {
         "schemaVersion": 1,
-        "recipientEmail": ctx.get("recipientEmail"),
+        "recipientEmail": None,
         # Manual bot drafts are freeform text/HTML; clear stale QA binding to prevent send mismatch.
         "qa": None,
         "requestId": ctx.get("requestId"),
@@ -229,6 +232,8 @@ def build_save_payload(
     current_detail: Optional[Dict[str, Any]],
     subject: str,
     plain_text: str,
+    uploaded_attachments: Optional[List[Dict[str, Any]]] = None,
+    clear_attachments: bool = False,
 ) -> Dict[str, Any]:
     detail = current_detail or {}
     version = int(detail.get("version") or 0)
@@ -247,6 +252,40 @@ def build_save_payload(
             else ""
         ) or "Re:"
 
+    latest_expert_email = str(detail.get("expertEmail") or "").strip() or None
+    ctx = sanitize_context(raw_ctx, fallback_recipient=latest_expert_email)
+    if clear_attachments:
+        att_block = ctx["outboundAttachmentDraft"]
+        if att_block.get("items"):
+            att_block["items"] = []
+            att_block["revision"] = int(att_block.get("revision") or 0) + 1
+    if uploaded_attachments:
+        att_block = ctx["outboundAttachmentDraft"]
+        items = list(att_block.get("items") or [])
+        existing_ids = {str(it.get("id")) for it in items if it.get("id")}
+        added = 0
+        for up in uploaded_attachments:
+            up_id = str(up["id"])
+            if up_id in existing_ids:
+                continue
+            items.append(
+                {
+                    "key": f"att-{uuid.uuid4().hex[:12]}",
+                    "state": "ready",
+                    "id": up_id,
+                    "filename": str(up["filename"]),
+                    "contentType": str(up["contentType"]),
+                    "byteLength": int(up["byteLength"]),
+                    "sha256": str(up["sha256"]),
+                    "error": None,
+                }
+            )
+            existing_ids.add(up_id)
+            added += 1
+        if added > 0:
+            att_block["revision"] = int(att_block.get("revision") or 0) + 1
+            att_block["items"] = items
+
     return {
         "expectedVersion": version,
         "reopen": reopen,
@@ -254,7 +293,7 @@ def build_save_payload(
             "subject": clean_subject,
             "html": rendered_html,
             "text": normalized_text,
-            "context": sanitize_context(raw_ctx),
+            "context": ctx,
         },
     }
 
@@ -316,6 +355,41 @@ class MailboxApiClient:
             "/api/auth/login",
             {"username": self.username, "password": self.password},
         )
+
+    def upload_outbound_attachment(self, contact_id: int, file_path: pathlib.Path) -> Dict[str, Any]:
+        if not file_path.is_file():
+            raise FileNotFoundError(f"附件文件不存在: {file_path}")
+        raw_bytes = file_path.read_bytes()
+        ext = file_path.suffix.lower()
+        explicit_mimes = {
+            ".pdf": "application/pdf",
+            ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ".zip": "application/zip",
+        }
+        mime = explicit_mimes.get(ext) or mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
+        boundary = f"----MailbotBoundary{uuid.uuid4().hex}"
+        safe_name = file_path.name.replace('"', "")
+        body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'
+            f"Content-Type: {mime}\r\n\r\n"
+        ).encode("utf-8") + raw_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        path = f"/api/mail/conversations/{int(contact_id)}/outbound-attachments"
+        url = f"{self.base_url}{path}"
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        }
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        try:
+            with self.opener.open(req, timeout=max(self.timeout, 60)) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw)
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"HTTP {exc.code} POST {path}: {err_body}") from exc
 
 
 def _require_client(env_file: Optional[str]) -> MailboxApiClient:
@@ -401,10 +475,6 @@ def cmd_fetch_thread(args: argparse.Namespace) -> None:
 
 
 def cmd_save_draft(args: argparse.Namespace) -> None:
-    body_text = pathlib.Path(args.body_file).read_text(encoding="utf-8")
-    if not body_text.strip():
-        raise SystemExit("草稿正文不能为空")
-
     target = {
         "contactId": int(args.contact_id),
         "kind": args.kind,
@@ -419,12 +489,47 @@ def cmd_save_draft(args: argparse.Namespace) -> None:
     client = _require_client(args.env_file)
     target_path = draft_target_query(target)
     current_detail = client.request_json("GET", target_path)
+
+    if args.body_file:
+        body_text = pathlib.Path(args.body_file).read_text(encoding="utf-8")
+    else:
+        raw_content = current_detail.get("content") if current_detail.get("state") == "ACTIVE" else None
+        body_text = str((raw_content or {}).get("text") or "")
+    if not body_text.strip():
+        raise SystemExit("草稿正文不能为空")
+
+    attach_paths = [pathlib.Path(p) for p in (args.attach or [])]
+    uploaded_attachments: List[Dict[str, Any]] = []
+    if attach_paths:
+        existing_items = (
+            (((current_detail.get("content") or {}).get("context") or {}).get("outboundAttachmentDraft") or {}).get("items")
+            or []
+        ) if current_detail.get("state") == "ACTIVE" else []
+        existing_sigs = {
+            (str(it.get("filename") or ""), str(it.get("sha256") or ""))
+            for it in existing_items
+            if it.get("state") == "ready"
+        }
+        for fp in attach_paths:
+            if not fp.is_file():
+                raise SystemExit(f"待挂载附件不存在: {fp}")
+            file_sha = hashlib.sha256(fp.read_bytes()).hexdigest()
+            if (fp.name, file_sha) in existing_sigs:
+                continue
+            uploaded_attachments.append(client.upload_outbound_attachment(target["contactId"], fp))
+
     payload = build_save_payload(
         current_detail=current_detail,
-        subject=args.subject,
+        subject=args.subject or "",
         plain_text=body_text,
+        uploaded_attachments=uploaded_attachments,
+        clear_attachments=bool(getattr(args, "clear_attachments", False)),
     )
     saved = client.request_json("PUT", target_path, payload)
+    saved_items = (
+        (((saved.get("content") or {}).get("context") or {}).get("outboundAttachmentDraft") or {}).get("items")
+        or []
+    )
     summary = {
         "status": "SAVED",
         "draftId": saved.get("id"),
@@ -434,10 +539,9 @@ def cmd_save_draft(args: argparse.Namespace) -> None:
         "expertName": saved.get("expertName"),
         "expertEmail": saved.get("expertEmail"),
         "subject": (saved.get("content") or {}).get("subject"),
-        "preservedAttachmentCount": len(
-            (((saved.get("content") or {}).get("context") or {}).get("outboundAttachmentDraft") or {}).get("items")
-            or []
-        ),
+        "attachmentsSendable": saved.get("attachmentsSendable"),
+        "attachedFiles": [it.get("filename") for it in saved_items if it.get("state") == "ready"],
+        "preservedAttachmentCount": len(saved_items),
         "updatedAt": saved.get("updatedAt"),
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -458,8 +562,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_save.add_argument("--kind", choices=["INBOUND", "OUTBOUND"], required=True, help="Draft target kind")
     p_save.add_argument("--processing-id", type=int, default=0, help="inbound_mail_processing.id (0 for OUTBOUND)")
     p_save.add_argument("--account-scope", default="", help="Sender accountCode (required for INBOUND)")
-    p_save.add_argument("--subject", required=True, help="Draft email subject")
-    p_save.add_argument("--body-file", required=True, help="Path to plain-text draft file")
+    p_save.add_argument("--subject", default="", help="Draft email subject (optional if updating active draft)")
+    p_save.add_argument("--body-file", default="", help="Path to plain-text draft file (optional if only attaching files)")
+    p_save.add_argument("--attach", action="append", default=[], help="Local file path to upload & attach (repeatable)")
+    p_save.add_argument("--clear-attachments", action="store_true", help="Clear existing outbound attachments from the draft")
     p_save.set_defaults(func=cmd_save_draft)
     return parser
 

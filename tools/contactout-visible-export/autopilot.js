@@ -6,6 +6,7 @@
   const RULES_KEY = 'contactout-ignore-rules-v1';
   const ENTERPRISES_KEY = 'contactout-enterprise-ratings-v1';
   const ONLINE_KEY = 'contactout-online-rating-v1';
+  const MODE_KEY = 'contactout-review-mode-v1';
   const api = globalThis.ContactOutExport;
   let timer = null;
   let running = false;
@@ -23,23 +24,25 @@
     timer = setTimeout(() => run(force), delay);
   }
   async function run(force = false) {
+    if (globalThis.__contactOutBatchCapturing) { schedule(500, force); return; }
     if (running) { schedule(250, force); return; }
     if (Date.now() < suppressUntil) { schedule(suppressUntil - Date.now() + 30, force); return; }
     const signature = resultSignature();
     if (!signature || (!force && signature === lastSignature)) return;
     running = true;
     try {
-      const saved = await chrome.storage.local.get([RULES_KEY, ENTERPRISES_KEY, ONLINE_KEY]);
+      const saved = await chrome.storage.local.get([RULES_KEY, ENTERPRISES_KEY, ONLINE_KEY, MODE_KEY]);
       // Direct online scoring owns its own explicit popup workflow and must not race manual rules.
       if (saved[ONLINE_KEY]?.enabled === true) {
         globalThis.clearContactOutIgnoreMarks();
         lastSignature = signature;
         return;
       }
+      const mode = saved[MODE_KEY] === 'phd-rnd' ? 'phd-rnd' : 'enterprise';
       const rules = api.validateIgnoreConfig(saved[RULES_KEY] || api.defaultIgnoreConfig());
       const enterprises = api.validateEnterpriseConfig(saved[ENTERPRISES_KEY] || api.defaultEnterpriseConfig());
       await globalThis.expandContactOutReviewDetails();
-      globalThis.markContactOutIgnored(rules, enterprises);
+      globalThis.markContactOutIgnored(rules, enterprises, { mode });
       lastSignature = resultSignature();
     } catch {
       // Do not surface background errors or retry automatically; manual popup controls remain available.
@@ -50,6 +53,7 @@
   }
 
   const observer = new MutationObserver(() => {
+    if (globalThis.__contactOutBatchCapturing) return;
     if (running) { schedule(250); return; }
     if (Date.now() < suppressUntil) { schedule(suppressUntil - Date.now() + 30); return; }
     const signature = resultSignature();
@@ -66,7 +70,7 @@
         suppressUntil = Date.now() + 1000;
         return;
       }
-      if ([RULES_KEY, ENTERPRISES_KEY, ONLINE_KEY].some(key => changes[key])) schedule(80, true);
+      if ([RULES_KEY, ENTERPRISES_KEY, ONLINE_KEY, MODE_KEY].some(key => changes[key])) schedule(80, true);
     });
     schedule(700);
   }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ContactOut 已显示邮箱采集",
-  "version": "1.5.6",
+  "version": "1.7.0",
   "description": "联网查询企业、通用打分并选择人才门槛；采集已显示完整邮箱。",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["https://contactout.com/*", "https://*.contactout.com/*", "https://api.deepseek.com/*", "https://api.tavily.com/*"],

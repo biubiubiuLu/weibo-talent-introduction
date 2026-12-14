@@ -3,6 +3,20 @@ const KEY = 'contactout-visible-export-v1';
 const RULES_KEY = 'contactout-ignore-rules-v1';
 const ENTERPRISES_KEY = 'contactout-enterprise-ratings-v1';
 const ONLINE_KEY = 'contactout-online-rating-v1';
+const MODE_KEY = 'contactout-review-mode-v1';
+const QUEUE_KEY = 'contactout-batch-queue-v1';
+const PRESET_SCHOOL_PARAM = 'PhD|Doctorate|Ph.D|Doctor of Philosophy|DPhil|Dr.-Ing|Dr. rer. nat.|Doktor|Doctorat|ScD|DSc|DEng|EngD';
+const PRESET_TITLE_PARAM = 'R&D|Engineer|Scientist|Researcher|Professor|Postdoc|Postdoctoral|Chemist|Physicist|Biologist|Developer|Technical Staff|Technical Fellow|CTO';
+const PRESET_CORE_LOCATIONS = [
+  'California, United States', 'Massachusetts, United States', 'New York, United States', 'Texas, United States',
+  'Washington, United States', 'New Jersey, United States', 'Illinois, United States', 'Pennsylvania, United States',
+  'Maryland, United States', 'Michigan, United States', 'North Carolina, United States', 'Ohio, United States',
+  'Georgia, United States', 'Virginia, United States', 'Colorado, United States', 'Arizona, United States',
+  'Minnesota, United States', 'Florida, United States',
+  'United Kingdom', 'Germany', 'France', 'Switzerland', 'Netherlands', 'Sweden', 'Italy', 'Spain',
+  'Belgium', 'Denmark', 'Austria', 'Finland', 'Ireland', 'Norway',
+  'Japan', 'Singapore', 'Canada', 'Australia'
+];
 const api = ContactOutExport;
 const research = ContactOutResearch;
 let online = { enabled: false, deepseekApiKey: '', tavilyApiKey: '', cache: {} };
@@ -15,12 +29,22 @@ let detecting = false;
 let rows = [];
 let reviewConfig = api.defaultIgnoreConfig();
 let enterpriseConfig = api.defaultEnterpriseConfig();
+let reviewMode = 'phd-rnd';
 let configReady = false;
 let clearTimer = null;
+let batchRunning = false;
+let batchStopRequested = false;
+let batchTabId = null;
+let queueState = { urls: [], nextIndex: 0, autoExport: true };
 const byId = id => document.getElementById(id);
 byId('mark').textContent = '标记职级（红／黄）';
 byId('unmark').textContent = '取消标记';
-document.querySelector('.hint').textContent = '高级岗位明确：不标记；明确初级／非目标：红色；职级不明或履历不全：黄色。仅供复核，不影响采集。';
+function updateModeHint() {
+  document.querySelector('.hint').textContent = reviewMode === 'phd-rnd'
+    ? '博士+研发（含企业与高校/博后）：无框保留；非研发/销售/在读实习：红色；履历不全或未见博士证据：黄色。'
+    : '高级岗位明确：不标记；明确初级／非目标：红色；职级不明或履历不全：黄色。仅供复核，不影响采集。';
+}
+updateModeHint();
 document.querySelector('#rules-panel .hint').textContent = 'v3 岗位层级与企业评分共同决定门槛；v1/v2 继续按旧逻辑运行。两类配置均须显式保存，不改变专家名单。';
 function status(message) { byId('status').textContent = message; }
 function onlineStatus(message) { byId('online-status').textContent = message; }
@@ -218,7 +242,7 @@ function render() {
   }
 }
 async function markIgnored(clear = false) {
-  if (!clear && online.enabled) return runOnline(false, null, true);
+  if (!clear && reviewMode === 'enterprise' && online.enabled) return runOnline(false, null, true);
   if (clear) onlineSequence++;
   byId('mark').disabled = byId('unmark').disabled = true;
   try {
@@ -228,11 +252,12 @@ async function markIgnored(clear = false) {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['core.js', 'collector.js'] });
     const detail = clear ? null : await expandReviewDetails(tab.id);
     if (!clear) status(expansionSummary(detail) + ' 正在核对当前页职务…');
-    const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, args: [clear, reviewConfig, enterpriseConfig], func: (clear, config, enterprises) => clear ? globalThis.clearContactOutIgnoreMarks() : globalThis.markContactOutIgnored(config, enterprises) });
+    const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, args: [clear, reviewConfig, enterpriseConfig, reviewMode], func: (clear, config, enterprises, mode) => clear ? globalThis.clearContactOutIgnoreMarks() : globalThis.markContactOutIgnored(config, enterprises, { mode }) });
     if (!result?.result) throw new Error('未能读取页面，请刷新后重试。');
     if (clear) status('已取消标记。');
     else {
-      status(expansionSummary(detail) + ' ' + reviewSummary(result.result) + `\n适用：${reviewConfig.scope}。颜色不是资格认定。翻页或手动展开资料后，标记自动更新；刷新网页后需重新启用。`);
+      const scopeDesc = reviewMode === 'phd-rnd' ? '博士 + 研发（企业 / 高校通用）' : reviewConfig.scope;
+      status(expansionSummary(detail) + ' ' + reviewSummary(result.result) + `\n适用：${scopeDesc}。颜色不是资格认定。`);
     }
   } catch (error) { status('标记失败：' + error.message); }
   finally { byId('mark').disabled = !configReady; byId('unmark').disabled = false; }
@@ -295,19 +320,330 @@ async function capture() {
     rows = next; render();
     status(`自动展开 ${expanded} 人；本次读取 ${captured.length} 人；新增 ${next.length - previous.length} 人。` + (expansionFailed ? `\n有 ${expansionFailed} 人未确认展开成功，已保留可见内容；请手动展开后重采。` : '') + (unmatched ? `\n有 ${unmatched} 处完整邮箱未能匹配资料卡，已跳过；需核对页面结构。` : '') + (!captured.length ? '\n请先手动显示完整邮箱；***@… 不会采集。' : ''));
   } catch (error) { status('采集失败：' + error.message); }
-  finally { byId('capture').disabled = false; }
+  finally { byId('capture').disabled = batchRunning; }
 }
-function download(format) {
+async function waitInterruptible(ms) {
+  const end = Date.now() + Math.max(0, ms);
+  while (Date.now() < end) {
+    if (batchStopRequested) return true;
+    await new Promise(resolve => setTimeout(resolve, Math.min(150, end - Date.now())));
+  }
+  return batchStopRequested;
+}
+function buildPresetCoreUrls() {
+  return PRESET_CORE_LOCATIONS.map(loc =>
+    `https://contactout.com/dashboard/search?from=home&location=${encodeURIComponent(loc)}&page=1&school=${encodeURIComponent(PRESET_SCHOOL_PARAM)}&title=${encodeURIComponent(PRESET_TITLE_PARAM)}`
+  );
+}
+function parseQueueUrls(text) {
+  return String(text || '').split('\n').map(s => s.trim()).filter(Boolean).filter(u => {
+    try { return /(^|\.)contactout\.com$/i.test(new URL(u).hostname); } catch { return false; }
+  });
+}
+function queueLabelFromUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.searchParams.get('location') || parsed.searchParams.get('company') || parsed.searchParams.get('title')?.slice(0, 30) || parsed.pathname;
+  } catch { return url.slice(0, 40); }
+}
+function renderQueueProgress() {
+  const urls = parseQueueUrls(byId('queue-urls').value);
+  const done = Math.min(queueState.nextIndex || 0, urls.length);
+  byId('queue-progress').textContent = urls.length
+    ? `队列共 ${urls.length} 条：已完成 ${done} 条` + (done < urls.length ? `（下次从第 ${done + 1} 条「${queueLabelFromUrl(urls[done])}」开始）` : '（已全部完成，可点「重置队列进度」重新跑）')
+    : '队列为空；可点上方按钮一键填入欧美日新加澳（36 切片）。';
+}
+async function saveQueueState() {
+  queueState.urls = parseQueueUrls(byId('queue-urls').value);
+  queueState.autoExport = byId('queue-auto-export').checked;
+  if (queueState.nextIndex > queueState.urls.length) queueState.nextIndex = queueState.urls.length;
+  await chrome.storage.local.set({ [QUEUE_KEY]: queueState });
+  renderQueueProgress();
+}
+function setBatchControls(running) {
+  byId('batch-start').disabled = running || !configReady;
+  byId('batch-stop').disabled = !running;
+  byId('batch-reveal-scope').disabled = running;
+  byId('batch-max-pages').disabled = running;
+  byId('batch-delay-sec').disabled = running;
+  byId('review-mode').disabled = running;
+  byId('queue-start').disabled = running || !configReady;
+  byId('queue-preset-core').disabled = running;
+  byId('queue-clear').disabled = running;
+  byId('queue-reset').disabled = running;
+  byId('queue-urls').disabled = running;
+  byId('queue-auto-export').disabled = running;
+  byId('capture').disabled = running;
+  byId('mark').disabled = running || !configReady;
+  byId('unmark').disabled = running;
+  byId('clear').disabled = running;
+}
+function readBatchOptions() {
+  const scope = byId('batch-reveal-scope').value;
+  const rawMaxPages = Number.parseInt(byId('batch-max-pages').value, 10);
+  const rawDelaySec = Number.parseFloat(byId('batch-delay-sec').value);
+  const maxPages = Number.isFinite(rawMaxPages) && rawMaxPages >= 0 ? Math.min(rawMaxPages, 400) : 10;
+  const effectiveMaxPages = maxPages === 0 ? 400 : maxPages;
+  const delaySec = Number.isFinite(rawDelaySec) && rawDelaySec >= 1 ? Math.min(rawDelaySec, 60) : 3;
+  return { scope, effectiveMaxPages, delaySec };
+}
+async function runPagesOnTab(tabId, opts, prefixLabel = '') {
+  const { scope, effectiveMaxPages, delaySec } = opts;
+  const scopeLabels = { 'not-red': '未标红', keep: '仅无框', all: '全部卡片', none: '仅已显示' };
+  const activeRoles = online.enabled ? onlineRoles() : reviewConfig;
+  const activeEnterprises = online.enabled ? onlineEnterprises() : enterpriseConfig;
+  let pagesDone = 0;
+  let totalClicked = 0;
+  let totalRevealed = 0;
+  let totalSkipped = 0;
+  let totalAlreadyVisible = 0;
+  let totalNoButton = 0;
+  let totalNew = 0;
+  let finishReason = '已完成设定页数';
+  let hardStop = false;
+  for (let pageIndex = 1; pageIndex <= effectiveMaxPages; pageIndex++) {
+    if (batchStopRequested) { finishReason = '已手动停止'; hardStop = true; break; }
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['core.js', 'collector.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, args: [true], func: active => globalThis.setContactOutBatchMode(active) });
+    const [stateRes] = await chrome.scripting.executeScript({ target: { tabId }, func: () => globalThis.getContactOutPageState() });
+    const pageState = stateRes?.result;
+    if (!pageState) throw new Error('未能读取当前页面状态，请刷新后重试。');
+    if (pageState.blockedReason) { finishReason = pageState.blockedReason; hardStop = true; break; }
+    const pageLabel = pageState.pageText ? `（${pageState.pageText}）` : '';
+    const head = prefixLabel ? `${prefixLabel} · ` : '';
+    if (scope === 'keep' || scope === 'not-red') {
+      status(`${head}第 ${pageIndex} 页${pageLabel}：正在展开履历并标记红／黄…`);
+      await chrome.scripting.executeScript({ target: { tabId }, func: () => globalThis.expandContactOutReviewDetails() });
+      if (batchStopRequested) { finishReason = '已手动停止'; hardStop = true; break; }
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        args: [activeRoles, activeEnterprises, reviewMode],
+        func: (roles, enterprises, mode) => globalThis.markContactOutIgnored(roles, enterprises, { mode })
+      });
+    }
+    if (batchStopRequested) { finishReason = '已手动停止'; hardStop = true; break; }
+    let revealBlockedReason = '';
+    if (scope !== 'none') {
+      status(`${head}第 ${pageIndex} 页${pageLabel}：正在按「${scopeLabels[scope] || scope}」点击 View email…`);
+      const [revealRes] = await chrome.scripting.executeScript({
+        target: { tabId },
+        args: [{ scope, delayMinMs: 900, delayMaxMs: 2000 }],
+        func: revealOpts => globalThis.revealContactOutEmails(revealOpts)
+      });
+      const reveal = revealRes?.result;
+      if (reveal) {
+        totalClicked += reveal.clicked || 0;
+        totalRevealed += reveal.revealed || 0;
+        totalSkipped += reveal.skipped || 0;
+        totalAlreadyVisible += reveal.alreadyVisible || 0;
+        totalNoButton += reveal.noButton || 0;
+        if (reveal.blockedReason) revealBlockedReason = reveal.blockedReason;
+        if (reveal.stopped) batchStopRequested = true;
+      }
+    }
+    status(`${head}第 ${pageIndex} 页${pageLabel}：正在采集当前页已显示邮箱…`);
+    const [capRes] = await chrome.scripting.executeScript({ target: { tabId }, func: () => globalThis.expandAndCollectContactOutVisible() });
+    if (!capRes?.result) throw new Error('未能读取当前页邮箱数据。');
+    const { rows: captured } = capRes.result;
+    const saved = await chrome.storage.local.get(KEY);
+    const previous = saved[KEY] || [];
+    const next = api.mergeRows(previous, captured);
+    await chrome.storage.local.set({ [KEY]: next });
+    rows = next; render();
+    pagesDone++;
+    totalNew += next.length - previous.length;
+    if (revealBlockedReason) { finishReason = revealBlockedReason; hardStop = true; break; }
+    if (batchStopRequested) { finishReason = '已手动停止'; hardStop = true; break; }
+    if (pageIndex >= effectiveMaxPages) { finishReason = `已完成设定的 ${effectiveMaxPages} 页`; break; }
+    const jitterMs = Math.round(delaySec * 1000 * (0.7 + Math.random() * 0.6));
+    status(`${head}第 ${pageIndex} 页完成（本页读到 ${captured.length} 人，累计新增 ${totalNew} 人），等待后翻到第 ${pageIndex + 1} 页…`);
+    if (await waitInterruptible(jitterMs)) { finishReason = '已手动停止'; hardStop = true; break; }
+    status(`${head}正在翻到第 ${pageIndex + 1} 页…`);
+    const [navRes] = await chrome.scripting.executeScript({
+      target: { tabId },
+      args: [{ previousSignature: pageState.signature, previousPageText: pageState.pageText, previousUrl: pageState.url }],
+      func: navOpts => globalThis.goToNextContactOutPage(navOpts)
+    });
+    const nav = navRes?.result;
+    if (!nav?.moved) {
+      if (nav?.reason === 'last-page') finishReason = '已到达最后一页';
+      else if (nav?.reason === 'not-found') finishReason = '未找到下一页按钮，请确认分页栏是否可见';
+      else if (nav?.reason === 'blocked') { finishReason = nav.blockedReason || '检测到拦截提示，已暂停'; hardStop = true; }
+      else if (nav?.reason === 'stopped') { finishReason = '已手动停止'; hardStop = true; }
+      else finishReason = '翻页等待超时，列表未发生变化';
+      break;
+    }
+  }
+  return { pagesDone, totalClicked, totalRevealed, totalSkipped, totalAlreadyVisible, totalNoButton, totalNew, finishReason, hardStop };
+}
+async function navigateAndWaitReady(tabId, targetUrl, timeoutMs = 20000) {
+  await chrome.tabs.update(tabId, { url: targetUrl });
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await waitInterruptible(400)) return { ready: false, reason: 'stopped' };
+    try {
+      const tab = chrome.tabs.get ? await chrome.tabs.get(tabId) : { status: 'complete', url: targetUrl };
+      if (tab?.status && tab.status !== 'complete') continue;
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['core.js', 'collector.js'] });
+      const [stateRes] = await chrome.scripting.executeScript({ target: { tabId }, func: () => globalThis.getContactOutPageState() });
+      const st = stateRes?.result;
+      if (st?.blockedReason) return { ready: false, reason: 'blocked', blockedReason: st.blockedReason };
+      if (st && (st.cardCount > 0 || st.pageText)) {
+        await waitInterruptible(500);
+        return { ready: true, state: st };
+      }
+    } catch { /* page still transitioning */ }
+  }
+  return { ready: false, reason: 'timeout' };
+}
+async function startBatchCapture() {
+  if (batchRunning) return;
+  const opts = readBatchOptions();
+  batchRunning = true;
+  batchStopRequested = false;
+  setBatchControls(true);
+  let summary = null;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.url || !/(^|\.)contactout\.com$/i.test(new URL(tab.url).hostname)) throw new Error('请先切换到 ContactOut 搜索结果页。');
+    batchTabId = tab.id;
+    summary = await runPagesOnTab(batchTabId, opts);
+    const diag = summary.totalClicked === 0 && opts.scope !== 'none'
+      ? `\n诊断：跳过 ${summary.totalSkipped} 人（范围过滤），已显示邮箱 ${summary.totalAlreadyVisible} 人，未找到 View email 按钮 ${summary.totalNoButton} 人。`
+      : '';
+    status(`自动翻页采集结束（${summary.finishReason}）：共处理 ${summary.pagesDone} 页，点击 View email ${summary.totalClicked} 次（展开 ${summary.totalRevealed} 人），本次累计新增 ${summary.totalNew} 人，当前本地共 ${rows.length} 人。${diag}`);
+  } catch (error) {
+    status(`自动翻页采集异常中断：${error.message}`);
+  } finally {
+    if (batchTabId != null) {
+      try { await chrome.scripting.executeScript({ target: { tabId: batchTabId }, args: [false], func: active => globalThis.setContactOutBatchMode && globalThis.setContactOutBatchMode(active) }); } catch { /* ignore */ }
+    }
+    batchRunning = false;
+    batchStopRequested = false;
+    batchTabId = null;
+    setBatchControls(false);
+  }
+}
+async function startQueueCapture() {
+  if (batchRunning) return;
+  await saveQueueState();
+  const urls = queueState.urls;
+  if (!urls.length) { status('队列为空：请先点「填入欧美日新加澳（36 切片）」或粘贴 ContactOut 搜索链接。'); return; }
+  if (queueState.nextIndex >= urls.length) { status('当前队列已全部跑完；如需重跑请先点「重置队列进度」。'); return; }
+  const opts = readBatchOptions();
+  batchRunning = true;
+  batchStopRequested = false;
+  setBatchControls(true);
+  let slicesDone = 0;
+  let totalPages = 0;
+  let totalClicked = 0;
+  let totalRevealed = 0;
+  let totalNew = 0;
+  let stopReason = '队列全部完成';
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.url || !/(^|\.)contactout\.com$/i.test(new URL(tab.url).hostname)) throw new Error('请先切换到 ContactOut 页面再启动队列。');
+    batchTabId = tab.id;
+    for (let i = queueState.nextIndex; i < urls.length; i++) {
+      if (batchStopRequested) { stopReason = '已手动停止'; break; }
+      const url = urls[i];
+      const label = `[${i + 1}/${urls.length} ${queueLabelFromUrl(url)}]`;
+      status(`${label} 正在打开搜索页…`);
+      const nav = await navigateAndWaitReady(batchTabId, url);
+      if (!nav.ready) {
+        if (nav.reason === 'stopped') { stopReason = '已手动停止'; break; }
+        if (nav.reason === 'blocked') { stopReason = nav.blockedReason || '检测到拦截提示，已暂停'; break; }
+        // No results or load timeout: skip empty slice and continue to next
+        status(`${label} 未检测到结果卡或加载超时，跳过本条进入下一地区…`);
+        queueState.nextIndex = i + 1;
+        await chrome.storage.local.set({ [QUEUE_KEY]: queueState });
+        renderQueueProgress();
+        continue;
+      }
+      const res = await runPagesOnTab(batchTabId, opts, label);
+      totalPages += res.pagesDone;
+      totalClicked += res.totalClicked;
+      totalRevealed += res.totalRevealed;
+      totalNew += res.totalNew;
+      if (res.hardStop) {
+        stopReason = `${label} ${res.finishReason}（断点已保留，下次从本条继续）`;
+        break;
+      }
+      slicesDone++;
+      queueState.nextIndex = i + 1;
+      await chrome.storage.local.set({ [QUEUE_KEY]: queueState });
+      renderQueueProgress();
+      if (queueState.autoExport && rows.length) {
+        download('csv', queueLabelFromUrl(url));
+      }
+      if (i + 1 < urls.length) {
+        status(`${label} 已完成，等待切到下一地区…`);
+        if (await waitInterruptible(Math.max(1500, opts.delaySec * 1000))) { stopReason = '已手动停止'; break; }
+      }
+    }
+    status(`队列采集结束（${stopReason}）：本次完成 ${slicesDone} 个地区、${totalPages} 页，点击 View email ${totalClicked} 次（展开 ${totalRevealed} 人），新增 ${totalNew} 人，当前本地共 ${rows.length} 人。`);
+  } catch (error) {
+    status(`队列采集异常中断（已保留断点）：${error.message}`);
+  } finally {
+    if (batchTabId != null) {
+      try { await chrome.scripting.executeScript({ target: { tabId: batchTabId }, args: [false], func: active => globalThis.setContactOutBatchMode && globalThis.setContactOutBatchMode(active) }); } catch { /* ignore */ }
+    }
+    batchRunning = false;
+    batchStopRequested = false;
+    batchTabId = null;
+    setBatchControls(false);
+    renderQueueProgress();
+  }
+}
+async function stopBatchCapture() {
+  if (!batchRunning) return;
+  batchStopRequested = true;
+  byId('batch-stop').disabled = true;
+  status('正在停止自动翻页采集，等待当前步骤收尾…');
+  if (batchTabId != null) {
+    try { await chrome.scripting.executeScript({ target: { tabId: batchTabId }, func: () => globalThis.stopContactOutBatch && globalThis.stopContactOutBatch() }); } catch { /* ignore */ }
+  }
+}
+function download(format, tag = '') {
   const data = format === 'csv' ? api.toCSV(rows) : JSON.stringify({ schemaVersion: 1, exportedAt: new Date().toISOString(), rows }, null, 2);
   const blob = new Blob([data], { type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
+  const safeTag = tag ? '-' + String(tag).replace(/[^a-z0-9\u4e00-\u9fff]+/gi, '_').replace(/^_+|_+$/g, '').slice(0, 32) : '';
   const anchor = document.createElement('a'); anchor.href = url;
-  anchor.download = 'contactout-visible-' + new Date().toISOString().replace(/[:.]/g, '-') + '.' + format;
+  anchor.download = 'contactout-visible' + safeTag + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.' + format;
   document.body.append(anchor); anchor.click(); anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-  status('已发起下载，请查看浏览器下载列表。');
+  if (!tag) status('已发起下载，请查看浏览器下载列表。');
 }
 byId('capture').addEventListener('click', capture);
+byId('batch-start').addEventListener('click', startBatchCapture);
+byId('batch-stop').addEventListener('click', stopBatchCapture);
+byId('queue-start').addEventListener('click', startQueueCapture);
+byId('queue-preset-core').addEventListener('click', async () => {
+  byId('queue-urls').value = buildPresetCoreUrls().join('\n');
+  queueState.nextIndex = 0;
+  await saveQueueState();
+  status(`已填入欧美日新加澳 ${PRESET_CORE_LOCATIONS.length} 个地区切片（美18州 + 欧14国 + 日/新/加/澳），点击「按队列连续采集」即可开始。`);
+});
+byId('queue-clear').addEventListener('click', async () => {
+  byId('queue-urls').value = '';
+  queueState.nextIndex = 0;
+  await saveQueueState();
+  status('已清空搜索队列。');
+});
+byId('queue-reset').addEventListener('click', async () => {
+  queueState.nextIndex = 0;
+  await saveQueueState();
+  status('队列进度已重置为第 1 条。');
+});
+byId('queue-urls').addEventListener('change', saveQueueState);
+byId('queue-auto-export').addEventListener('change', saveQueueState);
+byId('review-mode').addEventListener('change', async () => {
+  reviewMode = byId('review-mode').value === 'enterprise' ? 'enterprise' : 'phd-rnd';
+  updateModeHint();
+  await chrome.storage.local.set({ [MODE_KEY]: reviewMode });
+  status(reviewMode === 'phd-rnd' ? '已切换为「博士 + 研发（企业 / 高校通用）」模式。' : '已切换为「企业评分 + 高级职级门槛」模式。');
+});
 byId('mark').addEventListener('click', () => markIgnored());
 byId('unmark').addEventListener('click', () => markIgnored(true));
 byId('save-rules').addEventListener('click', saveRules);
@@ -402,9 +738,25 @@ byId('clear').addEventListener('click', async () => {
 });
 (async () => {
   byId('capture').disabled = true;
+  byId('batch-start').disabled = true;
+  byId('queue-start').disabled = true;
   byId('mark').disabled = byId('save-rules').disabled = byId('export-rules').disabled = byId('save-enterprises').disabled = byId('export-enterprises').disabled = true;
   try {
-    const saved = await chrome.storage.local.get([KEY, RULES_KEY, ENTERPRISES_KEY, ONLINE_KEY]); rows = saved[KEY] || []; render();
+    const saved = await chrome.storage.local.get([KEY, RULES_KEY, ENTERPRISES_KEY, ONLINE_KEY, MODE_KEY, QUEUE_KEY]); rows = saved[KEY] || []; render();
+    reviewMode = saved[MODE_KEY] === 'enterprise' ? 'enterprise' : 'phd-rnd';
+    byId('review-mode').value = reviewMode;
+    updateModeHint();
+    const storedQueue = saved[QUEUE_KEY];
+    if (storedQueue && typeof storedQueue === 'object') {
+      queueState = {
+        urls: Array.isArray(storedQueue.urls) ? storedQueue.urls.filter(u => typeof u === 'string') : [],
+        nextIndex: Number.isInteger(storedQueue.nextIndex) && storedQueue.nextIndex >= 0 ? storedQueue.nextIndex : 0,
+        autoExport: storedQueue.autoExport !== false
+      };
+    }
+    byId('queue-urls').value = queueState.urls.join('\n');
+    byId('queue-auto-export').checked = queueState.autoExport;
+    renderQueueProgress();
     reviewConfig = api.validateIgnoreConfig(saved[RULES_KEY] || api.defaultIgnoreConfig());
     enterpriseConfig = api.validateEnterpriseConfig(saved[ENTERPRISES_KEY] || api.defaultEnterpriseConfig());
     const storedOnline = saved[ONLINE_KEY];
@@ -421,6 +773,8 @@ byId('clear').addEventListener('click', async () => {
     byId('rules-json').value = JSON.stringify(reviewConfig, null, 2);
     byId('enterprise-json').value = JSON.stringify(enterpriseConfig, null, 2);
     byId('capture').disabled = false;
+    byId('batch-start').disabled = !configReady;
+    byId('queue-start').disabled = !configReady;
     byId('mark').disabled = byId('export-rules').disabled = !configReady;
     byId('save-rules').disabled = false;
     byId('save-enterprises').disabled = false;
@@ -434,4 +788,13 @@ byId('clear').addEventListener('click', async () => {
     onlineTimer = setInterval(detectOnlineCompany, 2500);
   }
 })();
-window.addEventListener('pagehide', () => { onlineSequence++; clearInterval(onlineTimer); });
+window.addEventListener('pagehide', () => {
+  onlineSequence++;
+  clearInterval(onlineTimer);
+  if (batchRunning) {
+    batchStopRequested = true;
+    if (batchTabId != null) {
+      try { chrome.scripting.executeScript({ target: { tabId: batchTabId }, args: [false], func: active => globalThis.setContactOutBatchMode && globalThis.setContactOutBatchMode(active) }); } catch { /* ignore */ }
+    }
+  }
+});

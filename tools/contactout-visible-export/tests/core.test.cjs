@@ -130,3 +130,20 @@ test('ignore configuration validates before use and supports exact custom titles
   assert.throws(() => validateIgnoreConfig({ ...config, rules: [config.rules[0], config.rules[0]] }), /不重复/);
   assert.throws(() => validateIgnoreConfig({ ...config, rules: [{ ...config.rules[0], currentTitleEquals: ['.*Scientist.*'] }] }), /正则/);
 });
+
+test('phd-rnd mode keeps industry and academic R&D PhDs, excludes non-R&D/students, reviews missing PhD', () => {
+  const { classifyPhdRndProfile } = require('../core.js');
+  // Industry R&D + PhD -> keep (no enterprise score gate)
+  assert.equal(classifyPhdRndProfile('Research Engineer at Startup Inc\nPh.D. in Electrical Engineering, MIT', [{ title: 'Research Engineer', company: 'Startup Inc', current: true }]).status, 'keep');
+  // Academia: Associate Professor / Postdoc -> keep
+  assert.equal(classifyPhdRndProfile('Associate Professor at Stanford University', [{ title: 'Associate Professor', company: 'Stanford University', current: true }]).status, 'keep');
+  assert.equal(classifyPhdRndProfile('Postdoctoral Researcher at Max Planck Institute', [{ title: 'Postdoctoral Researcher', company: 'Max Planck Institute', current: true }]).status, 'keep');
+  // Non-R&D engineers / architects / fellows / students -> exclude (red)
+  for (const bad of ['Sales Engineer', 'Solutions Architect', 'Support Engineer', 'Field Service Engineer', 'Teaching Fellow', 'Clinical Fellow', 'PhD Candidate', 'PhD Student', 'Recruiter']) {
+    assert.equal(classifyPhdRndProfile(`${bad} at Example Corp\nPhD, Harvard`, [{ title: bad, company: 'Example Corp', current: true }]).status, 'exclude', bad);
+  }
+  // R&D role but no visible PhD evidence -> review (yellow)
+  assert.equal(classifyPhdRndProfile('R&D Scientist at Example Corp\nBS in Chemistry', [{ title: 'R&D Scientist', company: 'Example Corp', current: true }]).status, 'review');
+  // Ambiguous non-R&D generic title -> review (yellow)
+  assert.equal(classifyPhdRndProfile('Senior Consultant at Example Corp\nPhD in Physics', [{ title: 'Senior Consultant', company: 'Example Corp', current: true }]).status, 'review');
+});

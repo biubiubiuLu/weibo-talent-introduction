@@ -109,6 +109,90 @@ Qingfei Tech Talent Team
 
 ---
 
+### 范例 5：企业匹配方案推送邮件（附企业介绍 PPT + 初步技术合作方案 PDF，Dan Chicea 2026-12-08 确认定稿）
+
+**场景**：已为专家匹配目标申报企业，并制作完成英文版企业介绍 PPT 与初步技术合作方案 PDF，向专家正式发送匹配企业材料并推进下一步申报意向确认。
+
+```text
+Dear Prof. Chicea,
+
+I hope this email finds you well. Following up on my previous message, we have matched you with a partner company—WinTech-Nano (Suzhou) Co., Ltd. (SSE STAR Market: 688757.SH)—as the partner company for your application to China's national-level talent program. Its analytical platforms and R&D priorities align closely with your expertise in ANN-assisted Dynamic Light Scattering (DLS) time-series analysis, Monte Carlo light-scattering modeling, and optical nanoparticle characterization.
+
+You can view the company's official website below.
+
+http://www.wintech-nano.com/
+
+Attached please find two documents for your review:
+
+1. WinTech_Nano_Corporate_Profile.pptx — An overview of WinTech-Nano's corporate background, FA/MA/RA analytical platforms, nationwide laboratory network, and R&D focus.
+
+2. Prof_Dan_Chicea_WinTech_Nano_Collaboration_Proposal.pdf — A preliminary technical collaboration proposal outlining our core alignment areas and anticipated collaboration directions.
+
+Please review the attached materials about the company and let us know if you would like to proceed with the next steps of the application. If you are not satisfied with the proposed company or have any questions, please feel free to reach out to us.
+
+Best regards,
+LiLei
+Qingfei Tech Talent Team
+```
+
+**关键合规点**：
+- 开篇明确写 `we have matched you with a partner company—[Company]—as the partner company for your application to China's national-level talent program`（不用“初步/潜在”弱化定位）；
+- 官网 URL 单独成行、无 Markdown 包装、末尾无句号；
+- 不在邮件正文重复展开已在 PDF 末尾写明的「申报阶段说明」，保持邮件精炼易读；
+- 结尾明确推进下一步申报，同时给予专家“对目标公司不满意或有疑问随时沟通”的弹性空间。
+
+---
+
+### 范例 5：专家告知已通过其他机构对接同年度启明计划（如 QM2027）
+
+**场景**：专家回复称已在通过另一家机构申报同年度启明计划（如 QM2027）。参考突尼斯专家 Ali Ben Ahmed（`#9796`）与 Amr Alanwar（`2026-12-07` 确认定稿）。
+
+```text
+Dear Dr [Last Name],
+
+Thank you for letting us know.
+
+Regarding your other application for QM2027, I would like to share a few important points for your reference:
+
+1. An expert may submit an application only once per year. The next application window is expected to open in March 2027.
+
+2. May I ask how far along you are in the process with the other institution, and whether you have already provided any personal information—especially a copy of your passport—to them? Your passport copy is highly sensitive personal information, and we strongly advise not providing it to any organisation before you have firmly decided to proceed with a specific collaboration.
+
+3. The likelihood of a successful application depends largely on the fit between you and the recommended company, as well as the quality of the project application materials. The capability of the supporting organisation is therefore very important.
+
+If you have not yet finalized your cooperation with the other institution, we encourage you to compare the companies recommended by different organisations and see which one is the best fit for you before making a final decision. The final choice of which organisation and company to work with will remain entirely yours.
+
+Please feel free to reach out if you have any other questions.
+
+Best regards,
+[Sender Name]
+Qingfei Tech Talent Team
+```
+
+---
+
+### 范例 6：收到专家 CV 后直接约简短 Zoom 视频会议（不附 PDF、仅写专家当地时间段）
+
+**场景**：专家回复并附上 CV，我方决定直接约简短 Zoom 视频会议介绍国家级人才引进项目并答疑（不附 `Qiming_Program_Information.pdf`）。内部按北京时间 08:00–22:00 与专家当地白天工作时间取交集，邮件正文中**只写专家当地时间段（不写北京时间）**，并注明如该时段不便可由专家另提时间、我方愿意配合（见 Mladjan Jovanovic `2026-12-09` 确认定稿）。
+
+```text
+Dear Dr [Last Name],
+
+Thank you for sharing your CV.
+
+We would like to arrange a brief Zoom video meeting to introduce our national-level talent introduction program and answer any questions you may have.
+
+Could you please let us know when you would be available? For example, [Local Window, e.g., 9:00 AM–3:00 PM CET] works well for us. If you are not available during this window, please feel free to suggest another time, and we will be happy to arrange the meeting according to your schedule.
+
+Please feel free to reach out if you have any other questions.
+
+Best regards,
+[Sender Name]
+Qingfei Tech Talent Team
+```
+
+---
+
 ## 二、历史纠偏对照表（严禁重犯）
 
 | 序号 | 曾出现的错误写法（反例） | 人工纠正后的标准做法（正例） | 原因说明 |

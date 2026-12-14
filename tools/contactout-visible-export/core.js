@@ -236,6 +236,79 @@
     if (reasons.every(Boolean)) return { status: 'exclude', reason: [...new Set(reasons)].join('；') };
     return uncertain('职级或技术职责未明确；普通／Associate／II／III 等不能直接判为非高级');
   }
+  const PHD_RND_POSITIVE_TERMS = [
+    'R&D', 'Research', 'Researcher', 'Scientist', 'Scientific', 'Engineer', 'Engineering', 'Developer',
+    'Architect', 'Chemist', 'Chemistry', 'Physicist', 'Physics', 'Biologist', 'Biochemist', 'Bioinformatics',
+    'Pharmacologist', 'Mathematician', 'Metallurgist', 'Algorithm', 'Machine Learning', 'Deep Learning',
+    'Artificial Intelligence', 'AI', 'Data Scientist', 'Computational', 'Technical Staff', 'Technical Fellow',
+    'Corporate Fellow', 'Distinguished Fellow', 'Principal Investigator', 'CTO', 'Chief Technology Officer',
+    'Chief Scientific Officer', 'CSO', 'Professor', 'Postdoc', 'Postdoctoral', 'Research Fellow', 'Research Associate',
+    'Faculty', 'Lab Head', 'Laboratory Director', 'Technologist',
+    '研发', '研究', '研究员', '副研究员', '助理研究员', '工程师', '科学家', '架构师', '算法', '教授', '副教授', '助理教授', '博士后'
+  ];
+  const PHD_RND_NEGATIVE_PHRASES = [
+    'Sales Engineer', 'Pre-Sales Engineer', 'Presales Engineer', 'Solutions Engineer', 'Solution Engineer',
+    'Solutions Architect', 'Solution Architect', 'Enterprise Architect', 'Cloud Sales Architect',
+    'Support Engineer', 'Technical Support', 'Customer Support', 'Field Service Engineer', 'Field Engineer',
+    'Customer Success', 'IT Support', 'Help Desk', 'Network Administrator', 'System Administrator',
+    'Systems Administrator', 'Database Administrator', 'QA Tester', 'Manual Tester',
+    'Teaching Fellow', 'Clinical Fellow', 'Teaching Professor', 'Landscape Architect', 'Interior Architect',
+    'Building Architect', 'Medical Technologist', 'Radiologic Technologist', 'Surgical Technologist',
+    'Account Executive', 'Business Development', 'Talent Acquisition', 'Human Resources',
+    'Office Administrator', 'Administrative Assistant', 'Manufacturing Operator', 'Production Operator',
+    'Machine Operator', 'Assembly Operator', 'Operations Manager', 'Supply Chain',
+    'PhD Student', 'Ph.D. Student', 'PhD Candidate', 'Ph.D. Candidate', 'Doctoral Student', 'Doctoral Candidate',
+    'Graduate Student', 'Graduate Research Assistant'
+  ];
+  const PHD_RND_NEGATIVE_SINGLE = [
+    'Sales', 'Marketing', 'Recruiter', 'Recruitment', 'HR', 'Payroll', 'Receptionist', 'Finance',
+    'Accountant', 'Attorney', 'Lawyer', 'Legal', 'Procurement', 'Buyer', 'Logistics', 'Operator',
+    'Intern', 'Internship', 'Trainee', 'Apprentice', 'Lecturer',
+    '销售', '市场', '招聘', '人事', '行政', '财务', '法务', '操作工', '实习', '实习生', '在读'
+  ];
+  function hasPhdEvidence(profileText, jobs = []) {
+    const text = String(profileText || '');
+    if (/(^|[^a-z0-9])(?:ph\.?\s*d\.?|d\.?\s*phil\.?|doctorate|doctor\s+of\s+(?:philosophy|science|engineering)|dr\.?\s*-?\s*ing\.?|dr\.?\s*rer\.?\s*nat\.?|doktor|doctorat|sc\.?\s*d\.?|d\.?\s*sc\.?|d\.?\s*eng\.?|eng\.?\s*d\.?)($|[^a-z0-9])/i.test(text)) {
+      return true;
+    }
+    if (/博士(?!后)/.test(text) || /博士后/.test(text)) return true;
+    if (jobs.some(job => hasTitleTerm(job.title, ['Postdoc', 'Postdoctoral', 'Professor', '博士后', '教授', '副教授', '助理教授']))) {
+      return true;
+    }
+    return false;
+  }
+  function isNonRndTitle(title) {
+    if (hasTitleTerm(title, PHD_RND_NEGATIVE_PHRASES)) return true;
+    if (hasTitleTerm(title, PHD_RND_NEGATIVE_SINGLE)) {
+      // Preserve explicit R&D titles like "R&D Operations" only if strongly R&D; pure Sales/Recruiter/Intern is excluded.
+      return !hasTitleTerm(title, ['R&D', 'Research Scientist', 'Research Engineer', 'Principal Investigator', 'Professor', 'Postdoc', 'Postdoctoral']);
+    }
+    return false;
+  }
+  function isRndTitle(title) {
+    if (isNonRndTitle(title)) return false;
+    return hasTitleTerm(title, PHD_RND_POSITIVE_TERMS);
+  }
+  function classifyPhdRndProfile(profileText, jobs, options = {}) {
+    const { incomplete = false } = options;
+    const current = jobs.filter(job => job.current);
+    const hasCurrentRnd = current.some(job => isRndTitle(job.title));
+    if (hasCurrentRnd) {
+      if (hasPhdEvidence(profileText, jobs)) {
+        const hit = current.find(job => isRndTitle(job.title));
+        return { status: 'keep', reason: '博士 + 研发岗位：' + hit.title };
+      }
+      if (incomplete) return { status: 'review', reason: '当前为研发岗位，但履历未展开，待核实博士学位' };
+      return { status: 'review', reason: '当前为研发岗位，但可见履历未显示博士学位，待复核' };
+    }
+    if (current.length && current.every(job => isNonRndTitle(job.title))) {
+      return { status: 'exclude', reason: '当前非研发岗位或为在读／实习：' + current.map(j => j.title).join(' / ') };
+    }
+    if (incomplete || !current.length) {
+      return { status: 'review', reason: '履历未展开或当前职务不完整，待核实' };
+    }
+    return { status: 'review', reason: '当前职务未明确体现研发属性，待人工复核' };
+  }
   function parseProfileText(profileText, linkedName = '') {
     const lines = profileText.split('\n').map(line => line.trim()).filter(Boolean);
     const name = linkedName || lines.find(line => !/@/.test(line) && !/^(view |save|select|copy|\d|\+|more|\.\.\.)/i.test(line) && line.length > 2 && line.length < 100) || '';
@@ -278,6 +351,7 @@
     }).join(','))].join('\r\n') + '\r\n';
   }
   const api = { emailsFromText, parseProfileText, mergeRows, toCSV, parseEmploymentText, ignoredTitleReason, defaultIgnoreConfig, validateIgnoreConfig, classifyProfileJobs,
+    classifyPhdRndProfile, hasPhdEvidence,
     defaultEnterpriseConfig, validateEnterpriseConfig, enterpriseScore, matchEnterprise, titleLevel, requiredLevelForCompany };
   root.ContactOutExport = api;
   if (typeof module !== 'undefined') module.exports = api;

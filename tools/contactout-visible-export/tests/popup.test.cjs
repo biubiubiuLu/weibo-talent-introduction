@@ -126,6 +126,72 @@ const { defaultIgnoreConfig, defaultEnterpriseConfig } = require('../core.js');
     assert.deepEqual(storage[rulesKey], config, 'Clearing experts does not clear rules');
     assert.deepEqual(storage[enterprisesKey], updatedEnterprises, 'Clearing experts does not clear enterprise ratings');
     assert.deepEqual(storage[onlineKey], onlineConfig, 'Clearing experts does not clear online settings/cache');
-    console.log('PASS: popup v1 preservation, v3 and enterprise explicit save, direct-key storage isolation, validation/reload/import/reset/export, and confirmed expert-only clear.');
+    // Batch capture UI: 2-page auto reveal + collect + paginate until last-page
+    await page.evaluate(() => {
+      let currentPage = 1;
+      globalThis.batchCallLog = [];
+      chrome.tabs.query = async () => [{ id: 7, url: 'https://contactout.com/dashboard/search?nm=test' }];
+      chrome.scripting = { executeScript: async request => {
+        if (request.files) return [];
+        const src = String(request.func);
+        if (src.includes('setContactOutBatchMode')) { batchCallLog.push('lock:' + request.args[0]); return [{ result: { active: request.args[0] } }]; }
+        if (src.includes('getContactOutPageState')) return [{ result: { url: 'https://contactout.com/dashboard/search', signature: 'sig-' + currentPage, pageText: currentPage === 1 ? '1 - 1 of 2 profiles' : '2 - 2 of 2 profiles', hasNext: currentPage === 1, blockedReason: '' } }];
+        if (src.includes('expandContactOutReviewDetails')) { batchCallLog.push('expand:' + currentPage); return [{ result: { scanned: 1, expanded: 1, expansionFailed: 0 } }]; }
+        if (src.includes('markContactOutIgnored')) { batchCallLog.push('mark:' + currentPage); return [{ result: { scanned: 1, marked: 0, unknown: 0, kept: 1 } }]; }
+        if (src.includes('revealContactOutEmails')) { batchCallLog.push('reveal:' + currentPage + ':' + request.args[0].scope); return [{ result: { eligible: 1, clicked: 1, revealed: 1, alreadyVisible: 0, skipped: 0, failed: 0, stopped: false, blockedReason: '' } }]; }
+        if (src.includes('expandAndCollectContactOutVisible')) {
+          batchCallLog.push('collect:' + currentPage);
+          return [{ result: { rows: [{ name: 'Expert ' + currentPage, company: 'Example Corp', jobTitle: 'Principal Scientist', linkedin: 'https://www.linkedin.com/in/expert-' + currentPage, emails: ['expert' + currentPage + '@example.com'], profileText: 'Expert ' + currentPage }], unmatched: 0, expanded: 0, expansionFailed: 0 } }];
+        }
+        if (src.includes('goToNextContactOutPage')) {
+          batchCallLog.push('next:' + currentPage);
+          if (currentPage === 1) { currentPage = 2; return [{ result: { moved: true, pageText: '2 - 2 of 2 profiles', cardCount: 1 } }]; }
+          return [{ result: { moved: false, reason: 'last-page' } }];
+        }
+        return [{ result: {} }];
+      } };
+    });
+    await page.locator('#batch-delay-sec').fill('1');
+    await page.locator('#batch-max-pages').fill('5');
+    await page.locator('#batch-start').click();
+    await page.waitForFunction(() => document.getElementById('status').textContent.includes('已到达最后一页'), null, { timeout: 10000 });
+    assert.equal(await page.locator('#people').innerText(), '2 人');
+    assert.equal(await page.locator('#emails').innerText(), '2 个邮箱');
+    assert.equal(storage[key].length, 2);
+    const callLog = await page.evaluate(() => batchCallLog);
+    assert.ok(callLog.includes('reveal:1:not-red') && callLog.includes('reveal:2:not-red'), JSON.stringify(callLog));
+    assert.equal(callLog[callLog.length - 1], 'lock:false');
+    // Multi-region queue preset + 2-slice queue run
+    await page.locator('#queue-panel summary').click();
+    await page.locator('#queue-preset-core').click();
+    const presetLines = (await page.locator('#queue-urls').inputValue()).split('\n').filter(Boolean);
+    assert.equal(presetLines.length, 36, 'Core preset has 36 US/EU/JP/SG/CA/AU slices');
+    assert.ok(presetLines.some(u => u.includes('location=Singapore')) && presetLines.some(u => u.includes('location=Japan')));
+    await page.locator('#queue-urls').fill([presetLines.find(u => u.includes('location=Singapore')), presetLines.find(u => u.includes('location=Japan'))].join('\n'));
+    await page.locator('#queue-auto-export').uncheck();
+    await page.evaluate(() => {
+      globalThis.visitedUrls = [];
+      let sliceIdx = 0;
+      chrome.tabs.update = async (tabId, props) => { visitedUrls.push(props.url); sliceIdx++; return { id: tabId, url: props.url, status: 'complete' }; };
+      chrome.tabs.get = async tabId => ({ id: tabId, url: visitedUrls[visitedUrls.length - 1] || 'https://contactout.com/dashboard/search', status: 'complete' });
+      chrome.scripting = { executeScript: async request => {
+        if (request.files) return [];
+        const src = String(request.func);
+        if (src.includes('setContactOutBatchMode')) return [{ result: { active: request.args[0] } }];
+        if (src.includes('getContactOutPageState')) return [{ result: { url: visitedUrls[visitedUrls.length - 1], signature: 'qsig-' + sliceIdx, pageText: '1 - 1 of 1 profiles', cardCount: 1, hasNext: false, blockedReason: '' } }];
+        if (src.includes('expandContactOutReviewDetails')) return [{ result: { scanned: 1, expanded: 0, expansionFailed: 0 } }];
+        if (src.includes('markContactOutIgnored')) return [{ result: { scanned: 1, marked: 0, unknown: 0, kept: 1 } }];
+        if (src.includes('revealContactOutEmails')) return [{ result: { eligible: 1, clicked: 1, revealed: 1, alreadyVisible: 0, skipped: 0, noButton: 0, failed: 0, stopped: false, blockedReason: '' } }];
+        if (src.includes('expandAndCollectContactOutVisible')) return [{ result: { rows: [{ name: 'Queue Expert ' + sliceIdx, company: 'Lab ' + sliceIdx, jobTitle: 'Scientist', linkedin: 'https://www.linkedin.com/in/q-expert-' + sliceIdx, emails: ['q' + sliceIdx + '@example.com'], profileText: 'Queue Expert ' + sliceIdx }], unmatched: 0, expanded: 0, expansionFailed: 0 } }];
+        if (src.includes('goToNextContactOutPage')) return [{ result: { moved: false, reason: 'last-page' } }];
+        return [{ result: {} }];
+      } };
+    });
+    await page.locator('#queue-start').click();
+    await page.waitForFunction(() => document.getElementById('status').textContent.includes('队列采集结束（队列全部完成）'), null, { timeout: 15000 });
+    assert.equal(await page.evaluate(() => visitedUrls.length), 2);
+    assert.equal(await page.locator('#people').innerText(), '4 人');
+    assert.match(await page.locator('#queue-progress').innerText(), /已完成 2 条/);
+    console.log('PASS: popup v1 preservation, v3 and enterprise explicit save, direct-key storage isolation, validation/reload/import/reset/export, confirmed expert-only clear, batch auto-reveal pagination, and 36-slice multi-region queue.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

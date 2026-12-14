@@ -275,5 +275,135 @@ const root = path.resolve(__dirname, '..');
     assert.equal(await page.locator('#auto-online[data-contactout-ignore],#auto-online[data-contactout-review]').count(), 0, 'manual autopilot is disabled when online scoring is enabled');
     assert.deepEqual(await page.evaluate(() => autoClicks), ['auto-one:more', 'auto-two:more'], 'autopilot never clicks email, phone, AI or pagination controls');
     console.log('PASS: manual enterprise autopilot loads saved rules, prioritizes the current scored employer, re-applies on storage change, expands new pagination results, and stops in online mode.');
+
+    // Batch reveal (scope filtering, React card replacement, blocker detection) + pagination tests
+    await page.setContent(`<!doctype html><html><body>
+      <div class="topbar">
+        <span>1 - 3 of 5 profiles</span>
+        <button class="prev" disabled>&lt;</button>
+        <button class="page-num">1</button>
+        <button class="next">&gt;</button>
+      </div>
+      <div id="list">
+        <section id="keep-card"><input type="checkbox"><h3>Keep Expert</h3><a href="https://www.linkedin.com/in/keep-expert">in</a><p>Principal Scientist at Example Corp in 2020 - Present</p><span class="em">***@example.com</span><button class="ve">View email</button><button class="vp">View phone</button></section>
+        <section id="yellow-card" data-contactout-review="review"><input type="checkbox"><h3>Yellow Expert</h3><a href="https://www.linkedin.com/in/yellow-expert">in</a><p>Scientist at Unknown Corp in 2021 - Present</p><span class="em">***@unknown.com</span><button class="ve">View email</button></section>
+        <section id="red-card" data-contactout-ignore="yes"><input type="checkbox"><h3>Red Expert</h3><a href="https://www.linkedin.com/in/red-expert">in</a><p>Sales Representative at Example Corp in 2022 - Present</p><span class="em">***@sales.com</span><button class="ve">View email</button></section>
+      </div>
+    </body></html>`);
+    await page.evaluate(() => {
+      globalThis.batchRevealClicks = [];
+      document.addEventListener('click', event => {
+        const btn = event.target.closest('button');
+        if (!btn) return;
+        const card = btn.closest('section');
+        if (card) {
+          batchRevealClicks.push(card.id + ':' + btn.className);
+          if (btn.className === 've') {
+            setTimeout(() => {
+              const replacement = card.cloneNode(true);
+              replacement.querySelector('.em').textContent = card.id + '@example.com';
+              replacement.querySelector('.ve').remove();
+              card.replaceWith(replacement);
+            }, 60);
+          }
+        } else if (btn.className === 'next') {
+          setTimeout(() => {
+            document.querySelector('.topbar span').textContent = '4 - 5 of 5 profiles';
+            document.querySelector('.topbar .page-num').textContent = '2';
+            document.querySelector('.topbar .prev').disabled = false;
+            document.querySelector('.topbar .next').disabled = true;
+            document.getElementById('list').innerHTML = '<section id="p2-card"><input type="checkbox"><h3>Page Two Expert</h3><a href="https://www.linkedin.com/in/p2-expert">in</a><p>Staff Engineer at Example Corp in 2019 - Present</p><span class="em">p2@example.com</span></section>';
+          }, 80);
+        }
+      });
+    });
+    const keepReveal = await page.evaluate(() => revealContactOutEmails({ scope: 'keep', delayMinMs: 0, delayMaxMs: 0, cardTimeoutMs: 2000 }));
+    assert.equal(keepReveal.clicked, 1);
+    assert.equal(keepReveal.revealed, 1);
+    assert.deepEqual(await page.evaluate(() => batchRevealClicks), ['keep-card:ve']);
+    const notRedReveal = await page.evaluate(() => revealContactOutEmails({ scope: 'not-red', delayMinMs: 0, delayMaxMs: 0, cardTimeoutMs: 2000 }));
+    assert.equal(notRedReveal.clicked, 1);
+    assert.equal(notRedReveal.revealed, 1);
+    assert.equal(notRedReveal.alreadyVisible, 1);
+    assert.deepEqual(await page.evaluate(() => batchRevealClicks), ['keep-card:ve', 'yellow-card:ve'], 'red-card skipped in not-red mode and phone never clicked');
+    const page1State = await page.evaluate(() => getContactOutPageState());
+    assert.equal(page1State.hasNext, true);
+    assert.equal(page1State.pageText, '1 - 3 of 5 profiles');
+    const nav1 = await page.evaluate(state => goToNextContactOutPage({ previousSignature: state.signature, previousPageText: state.pageText, previousUrl: state.url, timeoutMs: 3000, stableMs: 150 }), page1State);
+    assert.equal(nav1.moved, true);
+    assert.equal(nav1.pageText, '4 - 5 of 5 profiles');
+    const nav2 = await page.evaluate(() => goToNextContactOutPage({ timeoutMs: 1000, stableMs: 150 }));
+    assert.deepEqual(nav2, { moved: false, reason: 'last-page' });
+    // Quota modal blocker stops immediately
+    await page.evaluate(() => {
+      const dlg = document.createElement('div');
+      dlg.setAttribute('role', 'dialog');
+      dlg.textContent = 'You are out of credits. Please upgrade your plan to continue.';
+      document.body.append(dlg);
+    });
+    const blockedState = await page.evaluate(() => getContactOutPageState());
+    assert.match(blockedState.blockedReason, /额度不足/);
+    // Page 94 comma range + "10,000+ profiles" + SVG-only clickable div arrows
+    await page.setContent(`<!doctype html><html><body>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button>Export</button>
+        <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
+          <span>1,861 - 1,880 of 10,000+ profiles</span>
+          <div class="cursor-pointer prev-svg" style="width:24px;height:24px;cursor:pointer"><svg width="16" height="16"></svg></div>
+          <button>94</button>
+          <div class="cursor-pointer next-svg" style="width:24px;height:24px;cursor:pointer"><svg width="16" height="16"></svg></div>
+        </div>
+      </div>
+      <div id="list"><section id="p94"><input type="checkbox"><h3>Page 94 Expert</h3><a href="https://www.linkedin.com/in/p94">in</a><p>Research Scientist at Example Corp in 2020 - Present</p><span>p94@example.com</span></section></div>
+    </body></html>`);
+    await page.evaluate(() => {
+      document.querySelector('.next-svg').addEventListener('click', () => {
+        setTimeout(() => {
+          document.querySelector('span').textContent = '1,881 - 1,900 of 10,000+ profiles';
+          document.getElementById('list').innerHTML = '<section id="p95"><input type="checkbox"><h3>Page 95 Expert</h3><a href="https://www.linkedin.com/in/p95">in</a><p>Research Scientist at Example Corp in 2020 - Present</p><span>p95@example.com</span></section>';
+        }, 60);
+      });
+    });
+    const p94State = await page.evaluate(() => getContactOutPageState());
+    assert.equal(p94State.hasNext, true);
+    assert.equal(p94State.pageText, '1,861 - 1,880 of 10,000+ profiles');
+    const p94Nav = await page.evaluate(state => goToNextContactOutPage({ previousSignature: state.signature, previousPageText: state.pageText, previousUrl: state.url, timeoutMs: 3000, stableMs: 150 }), p94State);
+    assert.equal(p94Nav.moved, true);
+    assert.equal(p94Nav.pageText, '1,881 - 1,900 of 10,000+ profiles');
+    // Two-column ContactOut layout: left sub-container holds checkbox+LinkedIn+jobs, sibling right column holds View email
+    await page.setContent(`<!doctype html><html><body>
+      <div id="results">
+        <div class="row-item" style="display:flex">
+          <div class="left-col"><input type="checkbox"><h3>Two Col Keep</h3><a href="https://www.linkedin.com/in/twocol-keep">in</a><p>Research Scientist at Example Corp in 2020 - Present</p><p>PhD in Physics, MIT</p></div>
+          <div class="right-col"><span class="em">***@example.com</span><button class="ve bg-purple-100 disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none">View email</button></div>
+        </div>
+        <div class="row-item" style="display:flex">
+          <div class="left-col"><input type="checkbox"><h3>Two Col Red</h3><a href="https://www.linkedin.com/in/twocol-red">in</a><p>Sales Engineer at Example Corp in 2020 - Present</p><p>PhD in Physics, MIT</p></div>
+          <div class="right-col"><span class="em">***@sales.com</span><button class="ve">View email</button></div>
+        </div>
+      </div>
+    </body></html>`);
+    await page.evaluate(() => {
+      globalThis.twoColClicks = [];
+      document.addEventListener('click', event => {
+        const btn = event.target.closest('button.ve');
+        if (!btn) return;
+        const row = btn.closest('.row-item');
+        twoColClicks.push(row.querySelector('h3').textContent);
+        setTimeout(() => {
+          row.querySelector('.em').textContent = 'twocol@example.com';
+          btn.remove();
+        }, 50);
+      });
+      markContactOutIgnored(ContactOutExport.defaultIgnoreConfig(), ContactOutExport.defaultEnterpriseConfig(), { mode: 'phd-rnd' });
+    });
+    const twoColReveal = await page.evaluate(() => revealContactOutEmails({ scope: 'not-red', delayMinMs: 0, delayMaxMs: 0, cardTimeoutMs: 2000 }));
+    assert.equal(twoColReveal.clicked, 1);
+    assert.equal(twoColReveal.revealed, 1);
+    assert.deepEqual(await page.evaluate(() => twoColClicks), ['Two Col Keep']);
+    const twoColCollected = await page.evaluate(() => collectContactOutVisible());
+    assert.equal(twoColCollected.rows.length, 1);
+    assert.deepEqual(twoColCollected.rows[0].emails, ['twocol@example.com']);
+    console.log('PASS: batch View email reveal scopes (including two-column ContactOut rows), React replacement, pagination next/last-page detection (including comma/10,000+/SVG arrows), and quota blocker stop.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
