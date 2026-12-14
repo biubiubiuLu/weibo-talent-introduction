@@ -4363,6 +4363,103 @@ describe("followup 01：人工选择引用邮件与自然正文（I-1..I-8/S-1/S
         );
     });
 
+    it("I-2：已发送的 DELAYED_MANUAL_REPLY 通过 sentMailRecordId 成为合法跟进候选；未发送/缺 sentMailRecordId 仍过滤", async () => {
+        const base = followupMessages();
+        const delayedSent = {
+            source: "DELAYED_MANUAL_REPLY",
+            id: 9001,
+            contactId: 1,
+            direction: "OUTBOUND",
+            accountCode: "acc1",
+            subject: "Re: Follow-up reply via delayed queue",
+            body: "Dear Dr. Smith,\n\nThanks for your reply. Looking forward to our chat.",
+            cleanedBody: "Dear Dr. Smith,\n\nThanks for your reply. Looking forward to our chat.",
+            eventAt: "2026-10-12T09:15:00",
+            sendStatus: "SENT",
+            delayedReply: {
+                id: 9001,
+                status: "SENT",
+                sentMailRecordId: 4099
+            }
+        };
+        const delayedWaiting = {
+            source: "DELAYED_MANUAL_REPLY",
+            id: 9002,
+            contactId: 1,
+            direction: "OUTBOUND",
+            accountCode: "acc1",
+            subject: "Waiting reply",
+            body: "Waiting body",
+            cleanedBody: "Waiting body",
+            eventAt: "2026-10-13T10:00:00",
+            sendStatus: "WAITING",
+            delayedReply: {
+                id: 9002,
+                status: "WAITING",
+                sentMailRecordId: null
+            }
+        };
+        const delayedSentMissingRecordId = {
+            source: "DELAYED_MANUAL_REPLY",
+            id: 9003,
+            contactId: 1,
+            direction: "OUTBOUND",
+            accountCode: "acc1",
+            subject: "Sent without mailRecordId",
+            body: "No record id",
+            cleanedBody: "No record id",
+            eventAt: "2026-10-13T11:00:00",
+            sendStatus: "SENT",
+            delayedReply: {
+                id: 9003,
+                status: "SENT",
+                sentMailRecordId: null
+            }
+        };
+        const ctx = await bootFollowup({
+            messages: {
+                ...base,
+                items: [...base.items, delayedSent, delayedWaiting, delayedSentMissingRecordId]
+            }
+        });
+        const a = ctx.host.querySelectorAll(".mc-person").find((person) => person.dataset.contactId === "1");
+        click(a.querySelector(".mc-person-main"));
+        await flush();
+
+        openFollowup(ctx);
+        await flush();
+        assert.deepStrictEqual(
+            followupOptions(ctx).map((node) => node.dataset.mailRecordId),
+            ["4099", "4007", "2893"],
+            "已发送的 DELAYED_MANUAL_REPLY 必须以 sentMailRecordId 排入候选，未发送或缺 sentMailRecordId 不得入选"
+        );
+
+        selectOption(ctx, 4099);
+        await flush();
+        const dialog = dialogOf(ctx);
+        assert.strictEqual(
+            dialog.querySelector('[data-role="followup-subject"]').value,
+            "Re: Follow-up reply via delayed queue"
+        );
+        assert.strictEqual(
+            dialog.querySelector('[data-role="followup-quote"]').textContent,
+            "On 2026-10-12 09:15, acc1 wrote:\n\nDear Dr. Smith,\n\nThanks for your reply. Looking forward to our chat."
+        );
+
+        selectCopy(ctx, "generic");
+        applyFollowup(ctx);
+        await flush();
+
+        const note = anchorNote(ctx);
+        assert.ok(note, "填入后必须显示锚点提示");
+        assert.ok(note.textContent.includes("#4099"), "锚点提示必须使用真实 mail_record.id (#4099) 而非延迟任务 id (9001)");
+        assert.ok(note.textContent.includes("Re: Follow-up reply via delayed queue"));
+        assert.strictEqual(
+            ctx.host.querySelector('input[aria-label="回复主题"]').value,
+            "Re: Follow-up reply via delayed queue"
+        );
+    });
+
     it("I-1/I-5/I-6：选择引用邮件后仍须人工选择文案，主题和引用随邮件同步", async () => {
         const ctx = await bootFollowup();
         const a = ctx.host.querySelectorAll(".mc-person").find((person) => person.dataset.contactId === "1");

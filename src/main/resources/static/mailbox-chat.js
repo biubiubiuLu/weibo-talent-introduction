@@ -8710,13 +8710,28 @@
         // 默认不选中；填入是全文替换并清 QA/会议；发送复用既有会话人工回信 adapter。
         // --------------------------------------------------------------
 
+        /** 解析可用于跟进锚点的真实 mail_record.id（兼容已发送的延迟人工回复）。 */
+        function followupMailRecordId(item) {
+            if (!item) return null;
+            const source = String(item.source || "");
+            if (source === "MAIL_RECORD") {
+                const id = Number(item.id);
+                return Number.isFinite(id) && id > 0 ? id : null;
+            }
+            if (source === "DELAYED_MANUAL_REPLY") {
+                const raw = item.delayedReply ? item.delayedReply.sentMailRecordId : null;
+                if (raw == null || raw === "") return null;
+                const id = Number(raw);
+                return Number.isFinite(id) && id > 0 ? id : null;
+            }
+            return null;
+        }
+
         function followupItemById(id) {
             const target = Number(id);
-            if (!Number.isFinite(target)) return null;
+            if (!Number.isFinite(target) || target <= 0) return null;
             const items = instance.conversation.items || [];
-            return items.find((item) => item
-                && Number(item.id) === target
-                && String(item.source) === "MAIL_RECORD") || null;
+            return items.find((item) => followupMailRecordId(item) === target) || null;
         }
 
         /** I-2：候选必须是当前账号已加载窗口内的真实 SENT 发件；按 eventAt DESC,id DESC。 */
@@ -8724,7 +8739,7 @@
             const scope = String(instance.conversation.accountScope || "");
             return (instance.conversation.items || [])
                 .filter((item) => item
-                    && String(item.source) === "MAIL_RECORD"
+                    && followupMailRecordId(item) != null
                     && String(item.direction) === "OUTBOUND"
                     && String(item.sendStatus) === "SENT"
                     && String(item.accountCode || "").trim() !== ""
@@ -8735,7 +8750,7 @@
                     const left = String(a.eventAt || "");
                     const right = String(b.eventAt || "");
                     if (left !== right) return left < right ? 1 : -1;
-                    return Number(b.id) - Number(a.id);
+                    return Number(followupMailRecordId(b)) - Number(followupMailRecordId(a));
                 });
         }
 
@@ -8821,7 +8836,7 @@
         function buildFollowupHtml(candidates) {
             const name = (instance.selectedSummary && instance.selectedSummary.name) || "-";
             const options = candidates.map((item) => `
-                        <button class="followup-mail-option" type="button" role="radio" aria-checked="false" data-action="mc-select-followup" data-mail-record-id="${Number(item.id)}">
+                        <button class="followup-mail-option" type="button" role="radio" aria-checked="false" data-action="mc-select-followup" data-mail-record-id="${Number(followupMailRecordId(item))}">
                             <small>${escapeText(`${datePart(item.eventAt)} ${timePart(item.eventAt)} · ${item.accountCode || ""}`)}</small>
                             <strong>${escapeText(item.subject || "(无主题)")}</strong>
                             <span>${escapeText(quotePlainTextFromSource(followupSourceText(item)).slice(0, 160))}</span>
@@ -8968,10 +8983,12 @@
             inputs.editor.innerText = `${typedBody}\n\n${followupQuoteText(item)}`;
             instance.manual.qa = null;
             instance.meeting.editorRevision += 1;
+            const anchorId = followupMailRecordId(item);
+            if (anchorId == null) return;
             saveDraftFromInputs({
                 meeting: null,
                 meetingAccountCode: "",
-                followUpAnchorMailRecordId: Number(item.id)
+                followUpAnchorMailRecordId: anchorId
             });
             refreshMeetingAttachmentCard();
             refreshFollowupAnchorNote();
@@ -9539,7 +9556,7 @@
             if (anchorId == null) {
                 return { ok: true, code: String(instance.manual.targetAccountCode || "") };
             }
-            const match = followupCandidates().find((item) => Number(item.id) === Number(anchorId));
+            const match = followupCandidates().find((item) => followupMailRecordId(item) === Number(anchorId));
             if (!match) return { ok: false, code: "" };
             return { ok: true, code: String(match.accountCode || "") };
         }
