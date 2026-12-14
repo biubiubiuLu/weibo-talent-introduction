@@ -66,7 +66,7 @@ class OperatorStatusWriteSeamGuardTest {
         // 01b (A3, 行号钉随授权改动平移 +11): 94378f6 在同一文件 markResolved 段（:171-192）净增 5 行、
         // MarkResolvedRequest 默认值 + 新增 MarkResolvedResponse（:897-911）净增 6 行，合计使本噪声行
         // :1137 平移至 :1148，path/context 不变。
-        NoiseSite("com/weibo/talentintroduction/mail/controller/UnmatchedInboundMailController.kt", 1195, "operatorStatus = operatorStatus"),
+        NoiseSite("com/weibo/talentintroduction/mail/controller/UnmatchedInboundMailController.kt", 1205, "operatorStatus = operatorStatus"),
         // 邮箱汇总响应 DTO 构造：把汇总行字段映射到响应 DTO
         // 2026-11-05 材料签名过滤 03：新增共享规则 import，:168 → :169；path/context 不变。
         NoiseSite("com/weibo/talentintroduction/mail/service/MailboxService.kt", 169, "operatorStatus = summary.operatorStatus"),
