@@ -1170,7 +1170,7 @@
                 } catch (error) {
                     if (instance.disposed || c.owner !== delayOwner()) return;
                     delayState.confirm = null;
-                    if (error.status === 401 || error.status === 403) { unmount(); return; }
+                    if (error.status === 401 || (error.status === 403 && !isRestrictedAdmin())) { unmount(); return; }
                     await delayRefreshJob(c.id, c.owner).catch(() => {});
                     const card = host.querySelector(`[data-message-key="DELAYED_MANUAL_REPLY:${Number(c.id)}"] .mc-inline-error`);
                     if (card) { card.textContent = error.message || "状态暂不可确认，请刷新后再操作"; card.hidden = false; }
@@ -1359,7 +1359,7 @@
                     }
                 }
             } catch (error) {
-                if (!instance.disposed && (error.status === 401 || error.status === 403)) unmount();
+                if (!instance.disposed && (error.status === 401 || (error.status === 403 && !isRestrictedAdmin()))) unmount();
             } finally { delayState.busy = false; }
         }
         function resumeDelayPolling() {
@@ -1378,7 +1378,7 @@
                 if (controller) delayReadControllers.add(controller);
                 const options = controller ? { ...requestOptions, signal: controller.signal } : requestOptions;
                 return Promise.resolve(defaultHostApi()(path, options)).catch((error) => {
-                    if (!instance.disposed && error && (error.status === 401 || error.status === 403)) {
+                    if (!instance.disposed && error && (error.status === 401 || (error.status === 403 && !isRestrictedAdmin()))) {
                         unmount();
                         if (instance.options.onAccessChanged) instance.options.onAccessChanged();
                     }
@@ -2289,6 +2289,12 @@
             const value = select.value || instance.filters.expertScope || "ALL";
             const counts = instance.filterCounts;
             const suffix = (key, unit) => counts && Number.isSafeInteger(counts[key]) && counts[key] >= 0 ? `（${counts[key]}${unit}）` : "";
+            if (isRestrictedAdmin()) {
+                select.innerHTML = `<option value="ALL">全部专家</option>`;
+                select.value = "ALL";
+                instance.filters.expertScope = "ALL";
+                return;
+            }
             select.innerHTML = `<option value="ALL">全部专家</option><option value="USER1_FULL">user1可写${suffix("user1FullExpertCount", "位")}</option><option value="PENDING_REVIEW">待审核${suffix("pendingReviewDraftCount", "条")}</option>`;
             select.value = value;
         }

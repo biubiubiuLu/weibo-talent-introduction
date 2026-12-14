@@ -7,7 +7,9 @@ import com.weibo.talentintroduction.campaign.controller.ExpertContactManagementC
 import com.weibo.talentintroduction.campaign.controller.MeetingCalendarController
 import com.weibo.talentintroduction.expert.controller.ExpertIndexController
 import com.weibo.talentintroduction.expert.controller.ExpertSerialAndExportController
+import com.weibo.talentintroduction.expert.controller.ExpertTemplateOverrideController
 import com.weibo.talentintroduction.mail.controller.BatchSendConfigController
+import com.weibo.talentintroduction.mail.controller.ExpertEmailAliasController
 import com.weibo.talentintroduction.mail.controller.ExpertInboundNotificationController
 import com.weibo.talentintroduction.mail.controller.MailAutomationController
 import com.weibo.talentintroduction.mail.controller.MailReplyDraftController
@@ -16,6 +18,7 @@ import com.weibo.talentintroduction.mail.controller.MeetingConfirmationControlle
 import com.weibo.talentintroduction.mail.controller.UnmatchedInboundMailController
 import com.weibo.talentintroduction.mail.service.ExpertMailPermissionGuard
 import com.weibo.talentintroduction.monitoring.controller.MailMonitoringController
+import com.weibo.talentintroduction.rag.controller.RagFactAdminController
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -63,6 +66,12 @@ class RestrictedAdminPolicyTest {
         assertTrue(check("POST", MeetingCalendarController::class.java, "create").first)
         assertTrue(check("POST", MeetingConfirmationController::class.java, "preview").first)
         assertTrue(check("POST", UnmatchedInboundMailController::class.java, "sendManualRichReply").first)
+        assertTrue(check("GET", UnmatchedInboundMailController::class.java, "list").first)
+        assertTrue(check("GET", UnmatchedInboundMailController::class.java, "searchContacts").first)
+        assertTrue(check("POST", UnmatchedInboundMailController::class.java, "bindUnmatched").first)
+        assertTrue(check("GET", ExpertEmailAliasController::class.java, "listAliases").first)
+        assertTrue(check("GET", RagFactAdminController::class.java, "list").first)
+        assertTrue(check("GET", ExpertTemplateOverrideController::class.java, "get").first)
     }
 
     @Test

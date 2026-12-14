@@ -12,11 +12,13 @@ import com.weibo.talentintroduction.document.controller.ExpertMeetingVideoContro
 import com.weibo.talentintroduction.expert.controller.ExpertIndexController
 import com.weibo.talentintroduction.expert.controller.ExpertManualProfileController
 import com.weibo.talentintroduction.expert.controller.ExpertSerialAndExportController
+import com.weibo.talentintroduction.expert.controller.ExpertTemplateOverrideController
 import com.weibo.talentintroduction.mail.controller.CalendarAttachmentController
 import com.weibo.talentintroduction.mail.controller.ConversationTemplateController
 import com.weibo.talentintroduction.mail.controller.DelayedManualReplyController
 import com.weibo.talentintroduction.mail.controller.ExpertContactLocationController
 import com.weibo.talentintroduction.mail.controller.ExpertContactNoteController
+import com.weibo.talentintroduction.mail.controller.ExpertEmailAliasController
 import com.weibo.talentintroduction.mail.controller.InboundMailSummaryController
 import com.weibo.talentintroduction.mail.controller.MailAutomationController
 import com.weibo.talentintroduction.mail.controller.MailReplyDraftController
@@ -31,6 +33,7 @@ import com.weibo.talentintroduction.mail.controller.ReplyIdentityController
 import com.weibo.talentintroduction.mail.controller.TranslationController
 import com.weibo.talentintroduction.mail.controller.UnmatchedInboundMailController
 import com.weibo.talentintroduction.mail.service.ExpertMailPermissionGuard
+import com.weibo.talentintroduction.rag.controller.RagFactAdminController
 import com.weibo.talentintroduction.rag.controller.RagReplyController
 import com.weibo.talentintroduction.reply.controller.ReplySnippetController
 import com.weibo.talentintroduction.template.controller.MailComposeTemplateController
@@ -206,6 +209,10 @@ object MailReadOnlyPolicy {
         AllowedHandler("GET", MailComposeTemplateController::class.java, "gateFields"),
         AllowedHandler("GET", MailComposeTemplateController::class.java, "preview"),
         AllowedHandler("POST", MailComposeTemplateController::class.java, "previewDraft"),
+        AllowedHandler("GET", ExpertTemplateOverrideController::class.java, "get"),
+        AllowedHandler("GET", ExpertEmailAliasController::class.java, "listAliases"),
+        AllowedHandler("POST", ExpertEmailAliasController::class.java, "addAlias"),
+        AllowedHandler("DELETE", ExpertEmailAliasController::class.java, "deleteAlias"),
 
         // 收发件箱（不含批量发送、全局自动回复、群消息、普通人工发送/首次发信）
         AllowedHandler("GET", MailboxController::class.java, "list"),
@@ -224,6 +231,11 @@ object MailReadOnlyPolicy {
         AllowedHandler("PATCH", MailboxConversationController::class.java, "updateSuspensionReason"),
         AllowedHandler("DELETE", MailboxConversationController::class.java, "resumeSuspension"),
         AllowedHandler("POST", MailAutomationController::class.java, "checkReplies"),
+        AllowedHandler("GET", UnmatchedInboundMailController::class.java, "list"),
+        AllowedHandler("GET", UnmatchedInboundMailController::class.java, "searchContacts"),
+        AllowedHandler("POST", UnmatchedInboundMailController::class.java, "bindUnmatched"),
+        AllowedHandler("POST", UnmatchedInboundMailController::class.java, "changeOperatorStatus"),
+        AllowedHandler("POST", UnmatchedInboundMailController::class.java, "changeIndexLevel"),
         AllowedHandler("GET", UnmatchedInboundMailController::class.java, "getUnmatchedDetail"),
         AllowedHandler("POST", UnmatchedInboundMailController::class.java, "markResolved"),
         AllowedHandler("POST", UnmatchedInboundMailController::class.java, "cancelResolved"),
@@ -251,6 +263,7 @@ object MailReadOnlyPolicy {
         AllowedHandler("GET", ReplySnippetController::class.java, "list"),
         AllowedHandler("POST", ReplyIdentityController::class.java, "inspect"),
         AllowedHandler("POST", ReplyIdentityController::class.java, "defaultsPreview"),
+        AllowedHandler("GET", RagFactAdminController::class.java, "list"),
         AllowedHandler("POST", RagReplyController::class.java, "compose"),
         AllowedHandler("GET", InboundMailSummaryController::class.java, "tagOptions"),
         AllowedHandler("POST", InboundMailSummaryController::class.java, "addTag"),

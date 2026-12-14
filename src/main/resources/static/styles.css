@@ -13619,7 +13619,8 @@ body[data-restricted-admin="true"] #mailboxGroupPushBtn,
 body[data-restricted-admin="true"] #manualMailOption,
 body[data-restricted-admin="true"] #sendManualMailBtn,
 body[data-restricted-admin="true"] .mail-chat .mc-initial-new-btn,
-body[data-restricted-admin="true"] .mail-chat [data-action="mc-template-follow"]{display:none !important}
+body[data-restricted-admin="true"] .mail-chat [data-action="mc-template-follow"],
+body[data-restricted-admin="true"] [data-action="send-manual-rich-reply"]{display:none !important}
 
 /* Discovery email routing evidence: inbound route, independent of admission. */
 .dr-review .dr-email-routing {

@@ -39,7 +39,10 @@ class ExpertTemplateOverrideController(
     @GetMapping
     fun get(request: HttpServletRequest, @RequestParam expertId: String,
             @RequestParam(defaultValue = "CANDIDATE") level: ExpertIndexLevel): Map<String, Any> {
-        actor(request)
+        val sessionUser = request.getSession(false)?.getAttribute(AuthSessionKeys.USERNAME) as? String
+        if (!MailReadOnlyPolicy.isSharedAdminWorkspace(sessionUser)) {
+            MailReadOnlyPolicy.requireAdmin(sessionUser)
+        }
         val key = identity.requireKnown(expertId, level)
         val snapshot = overrides.read(key)
         val profile = search.findByOrcidId(expertId, level)
