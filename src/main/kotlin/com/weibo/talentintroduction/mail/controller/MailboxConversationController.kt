@@ -2,6 +2,7 @@ package com.weibo.talentintroduction.mail.controller
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.weibo.talentintroduction.auth.config.AuthSessionKeys
+import com.weibo.talentintroduction.auth.config.MailReadOnlyPolicy
 import com.weibo.talentintroduction.common.controller.ApiErrorResponse
 import com.weibo.talentintroduction.mail.service.ExpertFollowService
 import com.weibo.talentintroduction.mail.service.ExpertRepliedDismissalService
@@ -406,7 +407,7 @@ class MailboxConversationController(
     ): ResponseEntity<Any> {
         val username = sessionUsername(request)
             ?: return unauthorized()
-        return ResponseEntity.ok(expertFollowService.setFollowed(username, contactId, true))
+        return ResponseEntity.ok(expertFollowService.setFollowed(MailReadOnlyPolicy.workspaceOwnerOf(username), contactId, true))
     }
 
     // ------------------------------------------------------------------
@@ -426,7 +427,7 @@ class MailboxConversationController(
             return unauthorized()
         }
         return ResponseEntity.ok(
-            expertFollowService.setProgressStatus(username, contactId, body.status)
+            expertFollowService.setProgressStatus(MailReadOnlyPolicy.workspaceOwnerOf(username), contactId, body.status)
         )
     }
 
@@ -436,7 +437,7 @@ class MailboxConversationController(
         @PathVariable contactId: Long
     ): ResponseEntity<Any> {
         val username = sessionUsername(request) ?: return unauthorized()
-        return ResponseEntity.ok(expertRepliedDismissalService.dismiss(username, contactId))
+        return ResponseEntity.ok(expertRepliedDismissalService.dismiss(MailReadOnlyPolicy.workspaceOwnerOf(username), contactId))
     }
 
     // ------------------------------------------------------------------
@@ -448,7 +449,7 @@ class MailboxConversationController(
     @GetMapping("/pending-badge")
     fun pendingBadge(request: HttpServletRequest): ResponseEntity<Any> {
         val username = sessionUsername(request) ?: return unauthorized()
-        return ResponseEntity.ok(mailboxSuspensionService.pendingBadge(username))
+        return ResponseEntity.ok(mailboxSuspensionService.pendingBadge(MailReadOnlyPolicy.workspaceOwnerOf(username)))
     }
 
     @PatchMapping("/{contactId}/suspension/reason")
@@ -459,7 +460,7 @@ class MailboxConversationController(
     ): ResponseEntity<Any> {
         val username = sessionUsername(request) ?: return unauthorized()
         return try {
-            ResponseEntity.ok(mailboxSuspensionService.updateReason(username, contactId, body.reason))
+            ResponseEntity.ok(mailboxSuspensionService.updateReason(MailReadOnlyPolicy.workspaceOwnerOf(username), contactId, body.reason))
         } catch (ex: MailboxSuspensionConflictException) {
             ResponseEntity.status(HttpStatus.CONFLICT)
                 .body<Any>(ApiErrorResponse("CONFLICT", ex.message ?: "无法更新原因", HttpStatus.CONFLICT.reasonPhrase))
@@ -472,7 +473,7 @@ class MailboxConversationController(
         @PathVariable contactId: Long
     ): ResponseEntity<Any> {
         val username = sessionUsername(request) ?: return unauthorized()
-        return ResponseEntity.ok(mailboxSuspensionService.get(username, contactId))
+        return ResponseEntity.ok(mailboxSuspensionService.get(MailReadOnlyPolicy.workspaceOwnerOf(username), contactId))
     }
 
     @PutMapping("/{contactId}/suspension")
@@ -486,7 +487,7 @@ class MailboxConversationController(
         return try {
             ResponseEntity.ok(
                 mailboxSuspensionService.suspend(
-                    username = username,
+                    username = MailReadOnlyPolicy.workspaceOwnerOf(username),
                     contactId = contactId,
                     rawReason = body?.reason,
                     holdType = body?.holdType ?: MailboxHoldType.SUSPENDED
@@ -506,7 +507,7 @@ class MailboxConversationController(
         @PathVariable contactId: Long
     ): ResponseEntity<Any> {
         val username = sessionUsername(request) ?: return unauthorized()
-        return ResponseEntity.ok(mailboxSuspensionService.resume(username, contactId))
+        return ResponseEntity.ok(mailboxSuspensionService.resume(MailReadOnlyPolicy.workspaceOwnerOf(username), contactId))
     }
 
     // ------------------------------------------------------------------
@@ -598,7 +599,7 @@ class MailboxConversationController(
     ): ResponseEntity<Any> {
         val username = sessionUsername(request)
             ?: return unauthorized()
-        return ResponseEntity.ok(expertFollowService.setFollowed(username, contactId, false))
+        return ResponseEntity.ok(expertFollowService.setFollowed(MailReadOnlyPolicy.workspaceOwnerOf(username), contactId, false))
     }
 
     private fun sessionUsername(request: HttpServletRequest): String? =

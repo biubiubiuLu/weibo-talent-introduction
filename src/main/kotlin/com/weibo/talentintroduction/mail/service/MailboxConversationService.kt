@@ -159,7 +159,7 @@ class MailboxConversationService(
         validateTextFilter("keyword", keywordFilter)
         val activeCodes = activeAccountCodes()
         val includeCounts = projection == ConversationProjection.FULL || projection == ConversationProjection.COUNTS
-        val filterCounts = if (includeCounts && MailReadOnlyPolicy.isAdmin(username)) {
+        val filterCounts = if (includeCounts && MailReadOnlyPolicy.isSharedAdminWorkspace(username)) {
             val counts = repository.filterCounts(activeCodes)
             com.weibo.talentintroduction.mail.controller.ConversationFilterCounts(counts.first, counts.second)
         } else null
@@ -194,7 +194,7 @@ class MailboxConversationService(
             staleFollowUpOnly = staleFollowUpOnly,
             staleFollowUpCutoff = if (staleFollowUpOnly) LocalDateTime.now().minusDays(MailboxConversationRepository.STALE_FOLLOW_UP_DAYS) else null
         )
-        val sessionUser = username.orEmpty()
+        val sessionUser = MailReadOnlyPolicy.workspaceOwnerOf(username)
         // Toolbar counts ignore mutually exclusive chips, including an empty chip result/page.
         val reviewPendingTotal = if (reader || !includeCounts) 0L else repository.reviewPendingTotal(sessionUser, filter)
         if (projection == ConversationProjection.COUNTS) {
@@ -481,7 +481,10 @@ class MailboxConversationService(
                 require(expected.size <= MAX_FILES && expected.map { it.id }.distinct().size == expected.size)
                 val ordered = expected.map { value ->
                     requireNotNull(files[value.id]).also {
-                        require(it.expertContactId == contactId && it.createdBy == job.actorUsername)
+                        require(it.expertContactId == contactId &&
+                            (it.createdBy == job.actorUsername ||
+                                (MailReadOnlyPolicy.isSharedAdminWorkspace(it.createdBy) &&
+                                    MailReadOnlyPolicy.isSharedAdminWorkspace(job.actorUsername))))
                         require(it.fileName == value.filename && it.contentType == value.contentType &&
                             it.byteLength == value.byteLength && it.sha256 == value.sha256)
                     }
@@ -527,8 +530,8 @@ class MailboxConversationService(
         val p = snapshot.payload
         val source = snapshot.source
         require(p.contactId == job.expertContactId && p.accountCode == job.accountCode)
-        require(job.actorUsername in setOf("admin", "user1") && flag("actor_exists"))
-        require(job.actorUsername == "admin" || flag("actor_full"))
+        require(MailReadOnlyPolicy.isAllowedLoginUsername(job.actorUsername) && flag("actor_exists"))
+        require(MailReadOnlyPolicy.isSharedAdminWorkspace(job.actorUsername) || flag("actor_full"))
         require(flag("account_enabled") && job.accountCode != MailSenderAccountService.SIMULATOR_ACCOUNT_CODE)
         require(facts["contact_orcid"] == p.orcidId &&
             (facts["contact_email"] as? String)?.trim()?.lowercase() == p.normalizedRecipient)
@@ -564,7 +567,8 @@ class MailboxConversationService(
             is DelayedDraftRestore -> {
                 val row = requireNotNull(draft)
                 require(job.originKind == DelayedManualReplyOriginKind.DRAFT && job.originId == restore.draftId &&
-                    job.originVersion == restore.draftVersion && job.actorUsername == restore.owner)
+                    job.originVersion == restore.draftVersion &&
+                    MailReadOnlyPolicy.workspaceOwnerOf(job.actorUsername) == restore.owner)
                 require(row.username == restore.owner && row.target == MailReplyDraftTarget(restore.contactId,
                     MailReplyDraftKind.valueOf(restore.targetKind), restore.processingId, restore.accountScope))
                 require(row.state == MailReplyDraftState.ACTIVE &&

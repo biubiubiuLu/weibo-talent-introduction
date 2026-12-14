@@ -290,9 +290,12 @@ object MailReadOnlyPolicy {
     fun isAllowedLoginUsername(username: String?): Boolean =
         isAdmin(username) || isRestrictedAdmin(username) || isReader(username)
 
-    /** 超管与受限管理员共用管理草稿与草稿附件工作区；user1 独立隔离。 */
+    /** 超管与受限管理员共用管理工作区（草稿、附件、收发件箱跟进/待处理/待答复/挂起）；user1 独立隔离。 */
     fun isSharedAdminWorkspace(username: String?): Boolean =
         isAdmin(username) || isRestrictedAdmin(username)
+
+    fun workspaceOwnerOf(username: String?): String =
+        if (isRestrictedAdmin(username)) ADMIN_USERNAME else username.orEmpty()
 
     fun roleOf(username: String?): String? = when {
         isAdmin(username) -> ROLE_SUPER_ADMIN
