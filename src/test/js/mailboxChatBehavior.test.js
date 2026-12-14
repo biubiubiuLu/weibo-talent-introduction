@@ -2242,6 +2242,39 @@ describe("S-3/I-6 管理 overlay", () => {
         assert.match(ctx.host.querySelector(".mc-header-meta").textContent, /已完成/, "头部同步");
     });
 
+    it("同时修改状态与层级时严格串行发送，operator-status 未落盘前不发 index-level", async () => {
+        let resolveStatus;
+        const events = [];
+        const ctx = await bootSelectedA({
+            route: (url, method, body, entry, next) => {
+                if (method === "POST" && /\/operator-status$/.test(url)) {
+                    events.push("status:start");
+                    return new Promise((resolve) => {
+                        resolveStatus = () => {
+                            events.push("status:done");
+                            resolve({ operatorStatus: "INVITED" });
+                        };
+                    });
+                }
+                if (method === "POST" && /\/index-level$/.test(url)) {
+                    events.push("level:start");
+                    return Promise.resolve({ currentIndexLevel: "RAW", operatorStatus: "INVITED" });
+                }
+                return next(url, method, body);
+            }
+        });
+        await openManage(ctx);
+        const overlay = manageOverlay(ctx);
+        overlay.querySelector('[data-role="status-select"]').value = "INVITED";
+        overlay.querySelector('[data-role="level-select"]').value = "RAW";
+        click(overlay.querySelector('[data-action="mc-save-settings"]'));
+        await flush();
+        assert.deepStrictEqual(events, ["status:start"], "operator-status 未完成前不得并发发出 index-level");
+        resolveStatus();
+        await flush();
+        assert.deepStrictEqual(events, ["status:start", "status:done", "level:start"], "必须严格串行完成");
+    });
+
     it("部分失败如实提示「部分变更未保存」，失败端 dataset 不回写，按钮恢复", async () => {
         const ctx = await bootSelectedA({
             route: (url, method, body, entry, next) => {

@@ -7819,8 +7819,9 @@
             const tasks = [];
             if (change.statusChanged) {
                 tasks.push({
+                    kind: "status",
                     label: "专家状态",
-                    request: hostApi()(`/api/expert-contacts/${contactId}/operator-status`, {
+                    run: () => hostApi()(`/api/expert-contacts/${contactId}/operator-status`, {
                         method: "POST",
                         body: JSON.stringify({ operatorStatus: change.newStatus, operatorName: operator })
                     })
@@ -7828,27 +7829,40 @@
             }
             if (change.levelChanged) {
                 tasks.push({
+                    kind: "level",
                     label: "专家层级",
-                    request: hostApi()(`/api/expert-contacts/${contactId}/index-level`, {
+                    run: () => hostApi()(`/api/expert-contacts/${contactId}/index-level`, {
                         method: "POST",
                         body: JSON.stringify({ targetLevel: change.newLevel, operatorName: operator })
                     })
                 });
             }
             const contact = instance.conversation.contact;
-            Promise.all(tasks.map((task) => task.request.then(() => ({ label: task.label, ok: true })).catch((err) => ({ label: task.label, ok: false, error: err && err.message ? err.message : "请求失败" })))).then((results) => {
+            // 严格串行提交：避免 operator-status 与 index-level 并发写同一 expert_contact 行触发丢失更新
+            (async () => {
+                const results = [];
+                for (const task of tasks) {
+                    try {
+                        const data = await task.run();
+                        results.push({ kind: task.kind, label: task.label, ok: true, data });
+                    } catch (err) {
+                        results.push({ kind: task.kind, label: task.label, ok: false, error: err && err.message ? err.message : "请求失败" });
+                    }
+                }
                 if (instance.disposed) return;
                 const failures = results.filter((result) => !result.ok);
+                const statusResult = results.find((result) => result.kind === "status");
+                const levelResult = results.find((result) => result.kind === "level");
                 const overlay = manageOverlayEl();
                 // 逐端点回读：成功的端点更新 dataset/contact，失败端点保持原值
                 if (contact) {
-                    if (change.statusChanged && results[0] && results[0].ok) contact.operatorStatus = change.newStatus;
-                    if (change.levelChanged && results[results.length - 1] && results[results.length - 1].ok) contact.currentIndexLevel = change.newLevel;
+                    if (change.statusChanged && statusResult && statusResult.ok) contact.operatorStatus = change.newStatus;
+                    if (change.levelChanged && levelResult && levelResult.ok) contact.currentIndexLevel = change.newLevel;
                 }
                 const statusSelect = overlay && overlay.querySelector ? overlay.querySelector('[data-role="status-select"]') : null;
                 const levelSelect = overlay && overlay.querySelector ? overlay.querySelector('[data-role="level-select"]') : null;
-                const statusOk = !change.statusChanged || (results[0] && results[0].ok);
-                const levelOk = !change.levelChanged || (results[results.length - 1] && results[results.length - 1].ok);
+                const statusOk = !change.statusChanged || !!(statusResult && statusResult.ok);
+                const levelOk = !change.levelChanged || !!(levelResult && levelResult.ok);
                 if (statusOk && statusSelect && statusSelect.dataset) statusSelect.dataset.currentValue = change.newStatus;
                 if (levelOk && levelSelect && levelSelect.dataset) levelSelect.dataset.currentValue = change.newLevel;
                 if (failures.length === 0) {
@@ -7864,7 +7878,7 @@
                     if (failures.length < results.length) renderHeader();
                 }
                 if (button) button.disabled = false;
-            });
+            })();
         }
 
         function manageDialogFocusables() {

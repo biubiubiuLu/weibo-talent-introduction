@@ -24,6 +24,7 @@ class ExpertOperatorStatusService(
         inboundProcessingId: Long? = null
     ): ExpertContact {
         val target = OperatorStatus.fromName(targetStatus)
+        expertContactRepository.lockByIdForUpdate(contactId)
         val contact = expertContactRepository.findById(contactId)
             .orElseThrow { error("Expert contact not found: $contactId") }
         val oldStatus = contact.operatorStatus

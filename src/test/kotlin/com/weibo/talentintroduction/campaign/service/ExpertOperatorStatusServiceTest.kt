@@ -115,6 +115,32 @@ class ExpertOperatorStatusServiceTest {
     }
 
     @Test
+    fun `updateAutomatically does not downgrade INVITED or COMPLETED to MATERIALS_RECEIVED`() {
+        for (status in listOf("INVITED", "COMPLETED")) {
+            val c = contact(status)
+
+            val result = service.updateAutomatically(c, OperatorStatus.MATERIALS_RECEIVED, "MATERIAL_ATTACHED")
+
+            assertEquals(status, result.operatorStatus)
+        }
+        Mockito.verifyNoInteractions(expertContactRepository)
+        Mockito.verifyNoInteractions(expertIndexWriterService)
+    }
+
+    @Test
+    fun `changeStatus locks row and preserves manual right to downgrade from INVITED`() {
+        Mockito.`when`(expertContactRepository.findById(1L)).thenReturn(Optional.of(contact("INVITED")))
+        Mockito.`when`(expertContactRepository.save(Mockito.any(ExpertContact::class.java)))
+            .thenAnswer { invocation -> invocation.arguments[0] as ExpertContact }
+
+        val result = service.changeStatus(1L, "MATERIALS_RECEIVED", "admin", "manual override")
+
+        assertEquals("MATERIALS_RECEIVED", result.operatorStatus)
+        Mockito.verify(expertContactRepository).lockByIdForUpdate(1L)
+        Mockito.verify(expertIndexWriterService).syncOperatorStatus("0000-0001", "MATERIALS_RECEIVED")
+    }
+
+    @Test
     fun `updateAutomatically never overwrites EMAIL_INVALID for any enum target`() {
         for (target in OperatorStatus.entries) {
             val c = contact("EMAIL_INVALID")

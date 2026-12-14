@@ -118,6 +118,18 @@ interface ExpertContactRepository : CrudRepository<ExpertContact, Long>, ExpertC
     """)
     fun clearSenderChangeMarkById(id: Long): Int
 
+    @Query("SELECT id FROM expert_contact WHERE id = :id FOR UPDATE")
+    fun lockByIdForUpdate(id: Long): Long?
+
+    @Modifying
+    @Query("""
+        UPDATE expert_contact
+           SET current_index_level = :currentIndexLevel,
+               application_indexed = :applicationIndexed
+         WHERE id = :id
+    """)
+    fun updateIndexLevelById(id: Long, currentIndexLevel: String, applicationIndexed: Boolean): Int
+
     fun findAllByBoundSenderAccountCode(boundSenderAccountCode: String): List<ExpertContact>
 
     @Query("""

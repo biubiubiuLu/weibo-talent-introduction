@@ -37,9 +37,14 @@ class ExpertIndexLevelOperationServiceTest {
             firstReplyAt = LocalDateTime.of(2026, 1, 1, 0, 0)
         )
 
-    private fun stubSave() {
-        Mockito.`when`(expertContactRepository.save(Mockito.any(ExpertContact::class.java)))
-            .thenAnswer { invocation -> invocation.arguments[0] as ExpertContact }
+    private fun stubUpdateLevel() {
+        Mockito.`when`(
+            expertContactRepository.updateIndexLevelById(
+                Mockito.anyLong(),
+                Mockito.anyString(),
+                Mockito.anyBoolean()
+            )
+        ).thenReturn(1)
     }
 
     @Test
@@ -47,26 +52,33 @@ class ExpertIndexLevelOperationServiceTest {
         val c = contact("RAW")
         Mockito.`when`(expertContactRepository.findById(1L)).thenReturn(Optional.of(c))
         Mockito.`when`(expertIndexWriterService.promoteToCandidate("0000-0001", c)).thenReturn(true)
-        stubSave()
+        stubUpdateLevel()
 
         val result = service.changeLevel(1L, "CANDIDATE", "admin", "promoted")
 
         assertEquals("CANDIDATE", result.currentIndexLevel)
+        Mockito.verify(expertContactRepository).lockByIdForUpdate(1L)
+        Mockito.verify(expertContactRepository).updateIndexLevelById(1L, "CANDIDATE", false)
+        Mockito.verify(expertContactRepository, Mockito.never()).save(Mockito.any(ExpertContact::class.java))
     }
 
     @Test
-    fun `changeLevel CANDIDATE to APPLICATION promotes in ES`() {
-        val c = contact("CANDIDATE", applicationIndexed = false)
+    fun `changeLevel CANDIDATE to APPLICATION promotes in ES without full-row save`() {
+        val c = contact("CANDIDATE", applicationIndexed = false).copy(operatorStatus = "INVITED")
         Mockito.`when`(expertContactRepository.findById(1L)).thenReturn(Optional.of(c))
         val expectedInstant = c.firstReplyAt!!.toInstant(ZoneId.systemDefault().rules.getOffset(c.firstReplyAt!!))
         Mockito.`when`(expertIndexWriterService.promoteToApplication("0000-0001", c, expectedInstant, null, "OPERATOR", null))
             .thenReturn(true)
-        stubSave()
+        stubUpdateLevel()
 
         val result = service.changeLevel(1L, "APPLICATION", null, null)
 
         assertEquals("APPLICATION", result.currentIndexLevel)
         assertTrue(result.applicationIndexed)
+        assertEquals("INVITED", result.operatorStatus)
+        Mockito.verify(expertContactRepository).lockByIdForUpdate(1L)
+        Mockito.verify(expertContactRepository).updateIndexLevelById(1L, "APPLICATION", true)
+        Mockito.verify(expertContactRepository, Mockito.never()).save(Mockito.any(ExpertContact::class.java))
     }
 
     @Test
@@ -74,12 +86,14 @@ class ExpertIndexLevelOperationServiceTest {
         val c = contact("APPLICATION", applicationIndexed = true)
         Mockito.`when`(expertContactRepository.findById(1L)).thenReturn(Optional.of(c))
         Mockito.`when`(expertIndexWriterService.demoteToRaw("0000-0001", c)).thenReturn(true)
-        stubSave()
+        stubUpdateLevel()
 
         val result = service.changeLevel(1L, "RAW", null, null)
 
         assertEquals("RAW", result.currentIndexLevel)
         assertFalse(result.applicationIndexed)
+        Mockito.verify(expertContactRepository).updateIndexLevelById(1L, "RAW", false)
+        Mockito.verify(expertContactRepository, Mockito.never()).save(Mockito.any(ExpertContact::class.java))
     }
 
     @Test
@@ -112,11 +126,13 @@ class ExpertIndexLevelOperationServiceTest {
         val c = contact("CANDIDATE")
         Mockito.`when`(expertContactRepository.findById(1L)).thenReturn(Optional.of(c))
         Mockito.`when`(expertIndexWriterService.demoteToRaw("0000-0001", c)).thenReturn(true)
-        stubSave()
+        stubUpdateLevel()
 
         val result = service.changeLevel(1L, "RAW", null, null)
 
         assertEquals("RAW", result.currentIndexLevel)
         assertFalse(result.applicationIndexed)
+        Mockito.verify(expertContactRepository).updateIndexLevelById(1L, "RAW", false)
+        Mockito.verify(expertContactRepository, Mockito.never()).save(Mockito.any(ExpertContact::class.java))
     }
 }

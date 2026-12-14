@@ -23,6 +23,7 @@ class ExpertIndexLevelOperationService(
         note: String?,
         inboundProcessingId: Long? = null
     ): ExpertContact {
+        expertContactRepository.lockByIdForUpdate(contactId)
         val contact = expertContactRepository.findById(contactId)
             .orElseThrow { error("Expert contact not found: $contactId") }
 
@@ -66,7 +67,7 @@ class ExpertIndexLevelOperationService(
         require(contact.currentIndexLevel == "RAW") { "Only RAW contact can be promoted to CANDIDATE" }
         val ok = expertIndexWriterService.promoteToCandidate(contact.orcidId, contact)
         require(ok) { "Failed to promote contact ${contact.id} to CANDIDATE in ES" }
-        return expertContactRepository.save(contact.copy(currentIndexLevel = "CANDIDATE"))
+        return persistIndexLevel(contact, "CANDIDATE", contact.applicationIndexed)
     }
 
     private fun promoteRawToApplication(contact: ExpertContact): ExpertContact {
@@ -83,7 +84,7 @@ class ExpertIndexLevelOperationService(
             triggeredBy = TriggeredBy.OPERATOR
         )
         require(ok) { "Failed to promote to application index" }
-        return expertContactRepository.save(contact.copy(applicationIndexed = true, currentIndexLevel = "APPLICATION"))
+        return persistIndexLevel(contact, "APPLICATION", true)
     }
 
     private fun promoteCandidateToApplication(contact: ExpertContact): ExpertContact {
@@ -100,13 +101,26 @@ class ExpertIndexLevelOperationService(
             triggeredBy = TriggeredBy.OPERATOR
         )
         require(ok) { "Failed to promote to application index" }
-        return expertContactRepository.save(contact.copy(applicationIndexed = true, currentIndexLevel = "APPLICATION"))
+        return persistIndexLevel(contact, "APPLICATION", true)
     }
 
     private fun demoteToRaw(contact: ExpertContact): ExpertContact {
         require(contact.currentIndexLevel != "RAW") { "Contact already in RAW" }
         val ok = expertIndexWriterService.demoteToRaw(contact.orcidId, contact)
         require(ok) { "Failed to demote contact ${contact.id} to RAW in ES" }
-        return expertContactRepository.save(contact.copy(currentIndexLevel = "RAW", applicationIndexed = false))
+        return persistIndexLevel(contact, "RAW", false)
+    }
+
+    /**
+     * 仅更新 current_index_level / application_indexed 两列，禁止整行 save() 覆写 operator_status 等并发修改列。
+     */
+    private fun persistIndexLevel(
+        contact: ExpertContact,
+        targetLevel: String,
+        applicationIndexed: Boolean
+    ): ExpertContact {
+        val contactId = contact.id ?: error("Expert contact id is required")
+        expertContactRepository.updateIndexLevelById(contactId, targetLevel, applicationIndexed)
+        return contact.copy(currentIndexLevel = targetLevel, applicationIndexed = applicationIndexed)
     }
 }
