@@ -29,8 +29,8 @@ class AuthController(
         if (username.isNullOrBlank() || password.isNullOrBlank()) {
             throw IllegalArgumentException("用户名或密码错误")
         }
-        // I-2：登录只对两个内置身份开放（trim 后精确匹配），其余 DB 用户一律拒绝。
-        if (username != MailReadOnlyPolicy.ADMIN_USERNAME && username != MailReadOnlyPolicy.READER_USERNAME) {
+        // 登录只对内置身份开放（trim 后精确匹配），其余 DB 用户一律拒绝。
+        if (!MailReadOnlyPolicy.isAllowedLoginUsername(username)) {
             throw IllegalArgumentException("用户名或密码错误")
         }
 
@@ -43,7 +43,8 @@ class AuthController(
         return LoginResponse(
             username = adminUser.username,
             mustChangePassword = adminUser.mustChangePassword,
-            mailReadOnly = MailReadOnlyPolicy.isReader(adminUser.username)
+            mailReadOnly = MailReadOnlyPolicy.isReader(adminUser.username),
+            role = MailReadOnlyPolicy.roleOf(adminUser.username)
         )
     }
 
@@ -71,7 +72,8 @@ class AuthController(
             authenticated = true,
             username = user.username,
             mustChangePassword = user.mustChangePassword,
-            mailReadOnly = MailReadOnlyPolicy.isReader(user.username)
+            mailReadOnly = MailReadOnlyPolicy.isReader(user.username),
+            role = MailReadOnlyPolicy.roleOf(user.username)
         )
     }
 
@@ -105,7 +107,8 @@ data class LoginResponse(
     val username: String,
     val mustChangePassword: Boolean,
     // I-4：派生只读标记，尾部默认值兼容既有构造；仅精确 user1 为 true，不落库。
-    val mailReadOnly: Boolean = false
+    val mailReadOnly: Boolean = false,
+    val role: String? = null
 )
 
 data class MeResponse(
@@ -113,7 +116,8 @@ data class MeResponse(
     val username: String?,
     val mustChangePassword: Boolean,
     // I-4：派生只读标记，尾部默认值兼容既有构造；匿名恒为 false。
-    val mailReadOnly: Boolean = false
+    val mailReadOnly: Boolean = false,
+    val role: String? = null
 )
 
 data class ChangePasswordRequest(

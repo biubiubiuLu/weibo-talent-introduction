@@ -1692,11 +1692,13 @@
             if (delayNote) delayNote.hidden = !locked;
             let state = rec.conflict ? "conflict" : rec.error ? "error" : rec.inflight ? "saving"
                 : rec.seq !== rec.ack ? "dirty" : rec.id && rec.state === "ACTIVE" ? "saved" : "dirty";
+            const savedAuthor = rec.detail && rec.detail.updatedByUsername ? `（更新人：${rec.detail.updatedByUsername}）` : "";
             let text = { conflict: "草稿已在其他窗口更新，请先处理冲突", error: "保存失败，内容尚未同步到服务器",
-                saving: "正在保存…", dirty: "尚未保存", saved: "已保存到服务器" }[state];
+                saving: "正在保存…", dirty: "尚未保存", saved: `已保存到服务器${savedAuthor}` }[state];
             if (rec.closed) text = rec.state === "SENT" ? "邮件已发送，新修改尚未保存" : "草稿已关闭，新修改尚未保存";
             if (delayLocked(rec)) text = "邮件已加入发送队列，可在邮件底部撤回。";
             if (status) { status.dataset.state = state; if (status.textContent !== text) status.textContent = text; }
+            syncRestrictedAdminSendControls(compose);
             const action = (name) => compose.querySelector(`.mailbox-draft-status-row [data-action="mc-${name}-draft"]`);
             if (action("retry")) action("retry").hidden = rec.error !== "save";
             if (action("reload")) action("reload").hidden = !rec.conflict && !rec.sendUnconfirmed;
@@ -2796,7 +2798,7 @@
                         <small data-role="draft-subject">${escapeText(item.subject || "无主题")}</small>
                         <small data-role="draft-preview">${escapeText(String(item.preview || "空白草稿").slice(0, 120))}</small>
                         <small data-role="draft-target">${escapeText(target.kind === "INBOUND" ? `回复来信 #${target.processingId}` : "回复成功发件线程")} · ${escapeText(`账号 ${target.accountScope || "全部"}`)}</small>
-                        <small data-role="draft-updated" title="${escapeText(saved)}">保存于 ${escapeText(saved)}</small>
+                        <small data-role="draft-updated" title="${escapeText(saved)}">保存于 ${escapeText(saved)}${item.updatedByUsername ? ` · 更新人：${escapeText(item.updatedByUsername)}` : ""}</small>
                     </button></div>`;
             }).join("") : '<div class="mc-empty">暂无草稿</div>');
         }
@@ -7174,9 +7176,9 @@
                         <button class="button danger" type="button" data-action="mc-discard-draft">放弃草稿</button>
                     </div>
                     <div class="mc-compose-footer">
-                        <span data-role="target-info">${delegated ? (isInitial ? "当前专家首次发信" : "当前专家人工回复") : (isInitial ? targetInfo : `回复账号与目标来信信息：${targetInfo}`)}</span>
-                        ${templateFollowButton}
-                        <button class="button primary" type="button" data-action="mc-send-manual">${isInitial ? "发送首次邮件" : "发送人工回复"}</button>
+                        <span data-role="target-info">${isRestrictedAdmin() ? (canCurrentDraftSendForRestrictedAdmin(draft) ? "会议邀请已就绪，可直接发送" : "当前账号仅可更新草稿，或通过「会议确认」发送会议邀请") : (delegated ? (isInitial ? "当前专家首次发信" : "当前专家人工回复") : (isInitial ? targetInfo : `回复账号与目标来信信息：${targetInfo}`))}</span>
+                        ${isRestrictedAdmin() ? "" : templateFollowButton}
+                        <button class="button primary" type="button" data-action="mc-send-manual"${isRestrictedAdmin() && !canCurrentDraftSendForRestrictedAdmin(draft) ? " hidden disabled" : ""}>${isRestrictedAdmin() ? "发送会议邀请" : (isInitial ? "发送首次邮件" : "发送人工回复")}</button>
                     </div>
                 </div>
             `;
@@ -10282,6 +10284,7 @@
             const meeting = manualMeetingSnapshot();
             container.innerHTML = meeting ? meetingCardInnerHtml(meeting) : "";
             container.setAttribute("data-state", meeting && meeting.state === "stale" ? "stale" : "ready");
+            syncRestrictedAdminSendControls(composeEl);
             if (!meeting) {
                 revokeMeetingBlob();
                 return;
@@ -10626,8 +10629,45 @@
             }
         }
 
+        function isRestrictedAdmin() {
+            return typeof window !== "undefined" && typeof window.isRestrictedAdminMode === "function" && window.isRestrictedAdminMode();
+        }
+
+        function canCurrentDraftSendForRestrictedAdmin(draftOverride) {
+            if (!isRestrictedAdmin()) return true;
+            const draft = draftOverride !== undefined ? draftOverride : currentDraft();
+            return Boolean(
+                draft && draft.meeting && draft.meeting.state === "ready" &&
+                draft.meeting.preview && draft.meeting.preview.attachment &&
+                draft.meeting.preview.attachment.sha256
+            );
+        }
+
+        function syncRestrictedAdminSendControls(composeEl) {
+            if (!isRestrictedAdmin()) return;
+            const compose = composeEl || manualComposeEl();
+            if (!compose) return;
+            const canSend = canCurrentDraftSendForRestrictedAdmin();
+            const sendBtn = compose.querySelector('[data-action="mc-send-manual"]');
+            if (sendBtn) {
+                sendBtn.hidden = !canSend;
+                sendBtn.disabled = !canSend || !!instance.manual.busy;
+                sendBtn.textContent = "发送会议邀请";
+            }
+            const info = compose.querySelector('[data-role="target-info"]');
+            if (info) {
+                info.textContent = canSend
+                    ? "会议邀请已就绪，可直接发送"
+                    : "当前账号仅可更新草稿，或通过「会议确认」发送会议邀请";
+            }
+        }
+
         function sendManualReply() {
             if (instance.review.mode !== "manual") return;
+            if (isRestrictedAdmin() && !canCurrentDraftSendForRestrictedAdmin()) {
+                hostShowStatus("当前账号仅允许更新草稿或发送会议邀请，不允许普通人工发送", "warn");
+                return;
+            }
             const rec = currentDraftRecord();
             if (!rec || rec.preparing || rec.sending || rec.conflict || rec.closed || !rec.loaded || rec.error === "load" || rec.readOnly || delayLocked(rec)) return;
             if (outboundAttachmentsBlockSend()) {
@@ -11390,6 +11430,7 @@
                 return;
             }
             if (action === "mc-open-initial-picker") {
+                if (isRestrictedAdmin()) return;
                 openInitialPickerDialog();
                 return;
             }

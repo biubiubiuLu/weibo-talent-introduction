@@ -113,7 +113,7 @@ class ExpertMailPermissionGuard(
 
     /** Persisted actors cannot inherit the synchronous internal null-identity bypass. */
     fun requireDelayedActor(username: String) {
-        if (username != MailReadOnlyPolicy.ADMIN_USERNAME && username != MailReadOnlyPolicy.READER_USERNAME) forbidden()
+        if (!MailReadOnlyPolicy.isAllowedLoginUsername(username)) forbidden()
         if (jdbc.queryForList("SELECT username FROM admin_user WHERE username=:username",
                 mapOf("username" to username)).size != 1) forbidden()
     }

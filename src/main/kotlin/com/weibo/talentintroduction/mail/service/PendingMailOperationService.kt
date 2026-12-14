@@ -222,6 +222,14 @@ class PendingMailOperationService(
         require(delayExpectedRevision == null || delayExpectedRevision > 0) { "Invalid delayExpectedRevision" }
         if (draftRef != null && reviewSendRef != null)
             throw MailReviewDraftException(422, "REVIEW_SEND_REFERENCE_CONFLICT", "Conflicting draft references")
+        if (MailReadOnlyPolicy.isRestrictedAdmin(authenticatedUsername) &&
+            (meeting == null || previewAttachmentSha256.isNullOrBlank())
+        ) {
+            throw MailReadAccessDeniedException(
+                MailReadOnlyPolicy.RESTRICTED_ADMIN_FORBIDDEN,
+                "当前账号仅允许更新草稿或发送会议邀请，不允许普通人工发送"
+            )
+        }
         val record = inboundMailProcessingRepository.findById(inboundProcessingId)
             .orElseThrow { error("Inbound mail processing not found: $inboundProcessingId") }
         val contactId = record.expertContactId

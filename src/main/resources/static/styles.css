@@ -13607,6 +13607,20 @@ body[data-mail-read-only="true"] #mailboxConversationPanel>.panel-head{padding:1
 .mail-chat .mailbox-progress-status[data-access="FULL"]{color:#1e40af;background:#eff4ff;border-color:#d3dff6}
 body[data-mail-read-only="true"] #view-mailbox.mc-refined #mailboxList{padding:12px}
 
+/* Restricted admin (fyl): only contacts, mailbox, meeting-calendar; hide export/discovery/ES-backfill/bulk/auto-reply/group-push/manual-send controls. */
+body[data-restricted-admin="true"] .nav-tabs .nav-tab[data-view]:not([data-view="contacts"]):not([data-view="mailbox"]):not([data-view="meeting-calendar"]),
+body[data-restricted-admin="true"] #taskActiveGlobalBtn,
+body[data-restricted-admin="true"] #view-contacts .fp-export-bar,
+body[data-restricted-admin="true"] #discoverBtnGroup,
+body[data-restricted-admin="true"] #backfillOperatorStatusBtn,
+body[data-restricted-admin="true"] #bulkOutreachBtn,
+body[data-restricted-admin="true"] #bulkAutoReplyBtn,
+body[data-restricted-admin="true"] #mailboxGroupPushBtn,
+body[data-restricted-admin="true"] #manualMailOption,
+body[data-restricted-admin="true"] #sendManualMailBtn,
+body[data-restricted-admin="true"] .mail-chat .mc-initial-new-btn,
+body[data-restricted-admin="true"] .mail-chat [data-action="mc-template-follow"]{display:none !important}
+
 /* Discovery email routing evidence: inbound route, independent of admission. */
 .dr-review .dr-email-routing {
     display: inline-flex;

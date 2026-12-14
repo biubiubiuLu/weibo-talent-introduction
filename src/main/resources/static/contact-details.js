@@ -229,6 +229,7 @@ function initContactDetailsLayout() {
  }
 
  function ensureExportBar(){
+  if(typeof window!=='undefined'&&typeof window.isRestrictedAdminMode==='function'&&window.isRestrictedAdminMode())return null;
   const toolbar=document.querySelector('#view-contacts .contacts-toolbar');
   const clearBtn=document.getElementById('contactClearFiltersBtn');
   const actionsGroup=toolbar?toolbar.querySelector('.toolbar-actions'):null;

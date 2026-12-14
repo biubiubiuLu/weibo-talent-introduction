@@ -5484,8 +5484,9 @@ function bindMobileCoreNavigation() {
         menu.replaceChildren();
         $$(".nav-tabs .nav-tab[data-view]").forEach((tab) => {
             if (!Object.prototype.hasOwnProperty.call(viewMeta, tab.dataset.view)) return;
-            // S-3：reader 的手机下拉只有「收发件箱」一个业务入口。
+            // S-3：reader 的手机下拉只有「收发件箱」一个业务入口；受限管理员只有专家列表/收发件箱/会议日历。
             if (typeof isMailReadOnlyMode === "function" && isMailReadOnlyMode() && tab.dataset.view !== "mailbox") return;
+            if (typeof isRestrictedAdminMode === "function" && isRestrictedAdminMode() && !RESTRICTED_ADMIN_VIEWS.has(tab.dataset.view)) return;
             const option = document.createElement("option");
             option.value = tab.dataset.view;
             option.textContent = viewMeta[tab.dataset.view][0];
@@ -5580,6 +5581,7 @@ function flushMailboxChatDrafts() {
 function setView(view) {
     // I-1：reader 只能停留在收发件箱，任何 tab/任务钻取都不能切换业务视图。
     if (typeof isMailReadOnlyMode === "function" && isMailReadOnlyMode() && view !== "mailbox") return;
+    if (typeof isRestrictedAdminMode === "function" && isRestrictedAdminMode() && !RESTRICTED_ADMIN_VIEWS.has(view)) return;
     if (!Object.prototype.hasOwnProperty.call(viewMeta, view)) return;
     const sequence = setView.draftNavigationSequence = (setView.draftNavigationSequence || 0) + 1;
     const applyView = () => {
@@ -14809,11 +14811,11 @@ async function loadContactDetail(contactId, generation) {
             </span>
             <span class="contact-head-dirty-note" id="senderBindingDirtyNote" hidden>⚠ 账号未保存</span>
             <span class="contact-head-divider"></span>
-            <select id="manualMailOption" aria-label="选择要发送的邮件">${renderMailSendOptionGroups(options)}</select>
+            ${typeof isRestrictedAdminMode === "function" && isRestrictedAdminMode() ? "" : `<select id="manualMailOption" aria-label="选择要发送的邮件">${renderMailSendOptionGroups(options)}</select>
             <button class="button primary" id="sendManualMailBtn" data-action="send-manual-mail" data-id="${contact.id}">
                 <span>发送邮件</span>
             </button>
-            <span class="contact-head-divider"></span>
+            <span class="contact-head-divider"></span>`}
             <button type="button" class="button contact-head-more-toggle" id="contactHeadMoreToggle"
                     data-action="toggle-contact-head-more" aria-expanded="${state.contactHeadExpanded === true}">⚙ 更多</button>
         </div>
@@ -21228,8 +21230,9 @@ function invalidateMailboxGroupPush() {
 }
 
 async function refreshMailboxGroupPush() {
-    // I-2：reader 无群推设置，visibility/focus 触发的群推请求必须早退。
+    // I-2：reader 与受限管理员无群推设置，visibility/focus 触发的群推请求必须早退。
     if (typeof isMailReadOnlyMode === "function" && isMailReadOnlyMode()) return;
+    if (typeof isRestrictedAdminMode === "function" && isRestrictedAdminMode()) return;
     if (state.view !== "mailbox" || !appStarted) return;
     const push = mailboxGroupPushState;
     // A refresh during a save must wait for its outcome, not race the write.
@@ -21311,8 +21314,9 @@ function initMailboxGroupPush() {
 }
 
 async function refreshAutoReplySummary() {
-    // I-2：reader 不读取自动回复汇总（无该按钮，也不参与任何写路径）。
+    // I-2：reader 与受限管理员不读取自动回复汇总（无该按钮，也不参与任何写路径）。
     if (typeof isMailReadOnlyMode === "function" && isMailReadOnlyMode()) return;
+    if (typeof isRestrictedAdminMode === "function" && isRestrictedAdminMode()) return;
     const btn = $("#bulkAutoReplyBtn");
     if (!btn) return;
     try {
@@ -21647,6 +21651,47 @@ function isMailReadOnlyMode() {
     return mailReadOnlyState().active === true;
 }
 
+const RESTRICTED_ADMIN_USERNAME = "fyl";
+const RESTRICTED_ADMIN_VIEWS = new Set(["contacts", "mailbox", "meeting-calendar"]);
+
+function isRestrictedAdminMode() {
+    return state.restrictedAdmin === true;
+}
+if (typeof window !== "undefined") {
+    window.isRestrictedAdminMode = isRestrictedAdminMode;
+}
+
+function applyRestrictedAdminShell() {
+    state.restrictedAdmin = true;
+    const body = document.body;
+    if (body && body.dataset) body.dataset.restrictedAdmin = "true";
+    else if (body && typeof body.setAttribute === "function") body.setAttribute("data-restricted-admin", "true");
+    if (!RESTRICTED_ADMIN_VIEWS.has(state.view)) {
+        state.view = "mailbox";
+    }
+    const menu = document.getElementById("mobileCoreView");
+    if (menu) {
+        if (typeof menu.replaceChildren === "function") menu.replaceChildren();
+        else menu.innerHTML = "";
+        if (typeof document.createElement === "function") {
+            ["contacts", "mailbox", "meeting-calendar"].forEach((view) => {
+                if (!Object.prototype.hasOwnProperty.call(viewMeta, view)) return;
+                const option = document.createElement("option");
+                option.value = view;
+                option.textContent = viewMeta[view][0];
+                menu.appendChild(option);
+            });
+        }
+        menu.value = state.view;
+    }
+}
+
+function releaseRestrictedAdmin() {
+    state.restrictedAdmin = false;
+    const body = document.body;
+    if (body && body.dataset) delete body.dataset.restrictedAdmin;
+}
+
 // Reader permissions are exact method/path pairs; the backend independently enforces grants.
 function isMailReadOnlyRequestAllowed(path, options) {
     const normalized = String(path ?? "").split("?")[0];
@@ -21823,8 +21868,9 @@ function releaseMailReadOnly() {
     if (body && body.dataset) delete body.dataset.mailReadOnly;
 }
 
-function startAuthenticatedApp(username, mailReadOnly) {
+function startAuthenticatedApp(username, mailReadOnly, role) {
     const reader = username === MAIL_READ_ONLY_USERNAME;
+    const restrictedAdmin = username === "fyl" || role === "RESTRICTED_ADMIN";
     // I-1：固定 user1 的元数据缺失或不为 true 时不得进入 admin 分支。
     if (reader && mailReadOnly !== true) {
         stopAuthenticatedApp();
@@ -21832,7 +21878,7 @@ function startAuthenticatedApp(username, mailReadOnly) {
         return;
     }
     // I-3：身份变化整页重载，禁止沿用上一身份的内存状态（正文/草稿/游标）。
-    const identity = (reader ? "reader:" : "admin:") + String(username ?? "");
+    const identity = (reader ? "reader:" : restrictedAdmin ? "restricted-admin:" : "admin:") + String(username ?? "");
     if (state.authIdentity && state.authIdentity !== identity) {
         location.reload();
         return;
@@ -21853,6 +21899,25 @@ function startAuthenticatedApp(username, mailReadOnly) {
         appStarted = true;
         startMailReadOnlyApp(username);
         return;
+    }
+    if (restrictedAdmin) {
+        if (typeof applyRestrictedAdminShell === "function") applyRestrictedAdminShell();
+        else {
+            state.restrictedAdmin = true;
+            if (document.body && document.body.dataset) document.body.dataset.restrictedAdmin = "true";
+        }
+        if (!appStarted) {
+            appStarted = true;
+            updateUnmatchedBadge();
+            if (typeof setView === "function") setView(state.view);
+            else refreshCurrentView();
+        }
+        return;
+    }
+    if (typeof releaseRestrictedAdmin === "function") releaseRestrictedAdmin();
+    else {
+        state.restrictedAdmin = false;
+        if (document.body && document.body.dataset) delete document.body.dataset.restrictedAdmin;
     }
     if (!appStarted) {
         appStarted = true;
@@ -21881,6 +21946,11 @@ function stopAuthenticatedApp() {
     if (typeof invalidateMailboxGroupPush === "function") invalidateMailboxGroupPush();
     // I-3：reader 模块立即卸载 —— 在途正文请求作废，正文与 cursor 清空。
     releaseMailReadOnly();
+    if (typeof releaseRestrictedAdmin === "function") releaseRestrictedAdmin();
+    else {
+        state.restrictedAdmin = false;
+        if (document.body && document.body.dataset) delete document.body.dataset.restrictedAdmin;
+    }
     appStarted = false;
     const shell = $(".app-shell");
     if (shell) {
@@ -21920,7 +21990,7 @@ async function checkAuth() {
                 $("#changePasswordOverlay").hidden = false;
                 $("#loginOverlay").hidden = true;
             } else {
-                startAuthenticatedApp(res.username, res.mailReadOnly);
+                startAuthenticatedApp(res.username, res.mailReadOnly, res.role);
             }
         } else {
             stopAuthenticatedApp();
@@ -21960,7 +22030,7 @@ function bindAuthEvents() {
                 $("#changePasswordOverlay").hidden = false;
                 $("#changePasswordError").hidden = true;
             } else {
-                startAuthenticatedApp(res.username, res.mailReadOnly);
+                startAuthenticatedApp(res.username, res.mailReadOnly, res.role);
             }
         } catch (err) {
             errDiv.textContent = err.message || "登录失败，请检查用户名或密码";

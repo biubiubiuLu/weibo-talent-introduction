@@ -21,7 +21,8 @@ class MailReplyDraftRepository(private val jdbc: NamedParameterJdbcTemplate) {
             r.getLong("version"), MailReplyDraftState.valueOf(r.getString("state")), r.getString("subject"), r.getString("html_body"), r.getString("text_body"), r.getString("context_json"),
             r.getObject("send_attempt_id")?.let { (it as Number).toLong() }, r.getObject("send_version")?.let { (it as Number).toLong() },
             r.getTimestamp("created_at").toLocalDateTime(), r.getTimestamp("updated_at").toLocalDateTime(),
-            r.getBoolean("contact_exists"), r.getString("expert_name"), r.getString("expert_email"), r.getString("send_attempt_status"))
+            r.getBoolean("contact_exists"), r.getString("expert_name"), r.getString("expert_email"), r.getString("send_attempt_status"),
+            r.getString("updated_by_username") ?: r.getString("username"))
     }
     // fast-p 03 (T3/I-6/I-10)：排队的 job 态优先于 attempt 态投影；CANCELLED 释放绑定后
     // 自动回到原 attempt 投影，不新增草稿表列。
@@ -45,7 +46,8 @@ class MailReplyDraftRepository(private val jdbc: NamedParameterJdbcTemplate) {
             SELECT 1 FROM delayed_manual_reply page_job
              WHERE page_job.id IN (:ids) AND page_job.origin_kind='DRAFT' AND page_job.origin_id=d.id
                AND page_job.expert_contact_id=:contact AND page_job.account_code IN (:accounts)
-               AND page_job.actor_username=d.username)""",
+               AND (page_job.actor_username=d.username
+                    OR (d.username='${MailReadOnlyPolicy.ADMIN_USERNAME}' AND page_job.actor_username='${MailReadOnlyPolicy.RESTRICTED_ADMIN_USERNAME}')))""",
             mapOf("contact" to contactId, "accounts" to accountCodes, "ids" to jobIds), mapper)
     }
     /**
@@ -65,25 +67,25 @@ class MailReplyDraftRepository(private val jdbc: NamedParameterJdbcTemplate) {
         mapOf("attempt" to attemptId),
         RowMapper { r: ResultSet, _: Int -> r.getString("status") }
     ).singleOrNull()
-    fun insert(owner: String, target: MailReplyDraftTarget, content: MailReplyDraftContent, contextJson: String, now: LocalDateTime): Long {
-        val params = MapSqlParameterSource(targetParams(owner, target)).addValue("subject", content.subject).addValue("html", content.html).addValue("text", content.text).addValue("context", contextJson).addValue("now", now)
+    fun insert(owner: String, target: MailReplyDraftTarget, content: MailReplyDraftContent, contextJson: String, now: LocalDateTime, updatedBy: String = owner): Long {
+        val params = MapSqlParameterSource(targetParams(owner, target)).addValue("updatedBy", updatedBy).addValue("subject", content.subject).addValue("html", content.html).addValue("text", content.text).addValue("context", contextJson).addValue("now", now)
         val key = GeneratedKeyHolder()
-        jdbc.update("""INSERT INTO mailbox_reply_draft (username,expert_contact_id,target_kind,inbound_processing_id,account_scope,version,state,subject,html_body,text_body,context_json,created_at,updated_at)
-            VALUES (:owner,:contact,:kind,:processing,:scope,1,'ACTIVE',:subject,:html,:text,:context,:now,:now)""", params, key)
+        jdbc.update("""INSERT INTO mailbox_reply_draft (username,updated_by_username,expert_contact_id,target_kind,inbound_processing_id,account_scope,version,state,subject,html_body,text_body,context_json,created_at,updated_at)
+            VALUES (:owner,:updatedBy,:contact,:kind,:processing,:scope,1,'ACTIVE',:subject,:html,:text,:context,:now,:now)""", params, key)
         return requireNotNull(key.key).toLong()
     }
-    fun save(owner: String, id: Long, version: Long, state: MailReplyDraftState, content: MailReplyDraftContent, contextJson: String, now: LocalDateTime): Boolean {
+    fun save(owner: String, id: Long, version: Long, state: MailReplyDraftState, content: MailReplyDraftContent, contextJson: String, now: LocalDateTime, updatedBy: String = owner): Boolean {
         val resetBinding = if (state == MailReplyDraftState.ACTIVE) "" else ",send_attempt_id=NULL,send_version=NULL"
-        return jdbc.update("""UPDATE mailbox_reply_draft SET version=version+1,state='ACTIVE',subject=:subject,html_body=:html,text_body=:text,context_json=:context,updated_at=:now$resetBinding
+        return jdbc.update("""UPDATE mailbox_reply_draft SET version=version+1,state='ACTIVE',updated_by_username=:updatedBy,subject=:subject,html_body=:html,text_body=:text,context_json=:context,updated_at=:now$resetBinding
             WHERE id=:id AND username=:owner AND version=:version AND state=:state
             AND NOT EXISTS (SELECT 1 FROM delayed_manual_reply j WHERE j.send_attempt_id=mailbox_reply_draft.send_attempt_id
                 AND j.status IN ('WAITING','SENDING','UNKNOWN'))""",
-            mapOf("owner" to owner,"id" to id,"version" to version,"state" to state.name,"subject" to content.subject,"html" to content.html,"text" to content.text,"context" to contextJson,"now" to now)) == 1
+            mapOf("owner" to owner,"updatedBy" to updatedBy,"id" to id,"version" to version,"state" to state.name,"subject" to content.subject,"html" to content.html,"text" to content.text,"context" to contextJson,"now" to now)) == 1
     }
-    fun discard(owner: String, id: Long, version: Long, now: LocalDateTime): Boolean = jdbc.update("""UPDATE mailbox_reply_draft SET state='DISCARDED',version=version+1,subject=NULL,html_body=NULL,text_body=NULL,context_json=NULL,updated_at=:now
+    fun discard(owner: String, id: Long, version: Long, now: LocalDateTime, updatedBy: String = owner): Boolean = jdbc.update("""UPDATE mailbox_reply_draft SET state='DISCARDED',version=version+1,updated_by_username=:updatedBy,subject=NULL,html_body=NULL,text_body=NULL,context_json=NULL,updated_at=:now
         WHERE id=:id AND username=:owner AND version=:version AND state='ACTIVE'
         AND NOT EXISTS (SELECT 1 FROM delayed_manual_reply j WHERE j.send_attempt_id=mailbox_reply_draft.send_attempt_id
-            AND j.status IN ('WAITING','SENDING','UNKNOWN'))""", mapOf("owner" to owner,"id" to id,"version" to version,"now" to now)) == 1
+            AND j.status IN ('WAITING','SENDING','UNKNOWN'))""", mapOf("owner" to owner,"updatedBy" to updatedBy,"id" to id,"version" to version,"now" to now)) == 1
 
     private fun scopeSql(scope: String?) = if (scope == null) "" else " AND d.account_scope=:scope"
     private fun accessSql(owner: String) = if (!MailReadOnlyPolicy.isReader(owner)) "" else """
@@ -103,11 +105,13 @@ class MailReplyDraftRepository(private val jdbc: NamedParameterJdbcTemplate) {
         val total = jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_reply_draft d LEFT JOIN expert_contact c ON c.id=d.expert_contact_id$filter",params,Long::class.java) ?: 0
         // Do not fetch large HTML/context merely to render a list preview.
         val items = jdbc.query("""SELECT d.id,d.version,d.state,d.expert_contact_id,d.target_kind,d.inbound_processing_id,d.account_scope,d.subject,
-            LEFT(d.text_body,120) AS preview,d.updated_at,c.id IS NOT NULL AS contact_exists,c.expert_name,c.expert_email
+            LEFT(d.text_body,120) AS preview,d.updated_at,c.id IS NOT NULL AS contact_exists,c.expert_name,c.expert_email,
+            COALESCE(d.updated_by_username, d.username) AS updated_by_username
             FROM mailbox_reply_draft d LEFT JOIN expert_contact c ON c.id=d.expert_contact_id$filter ORDER BY d.updated_at DESC,d.id DESC LIMIT :limit OFFSET :offset""",params,
             RowMapper { r, _ -> MailReplyDraftListItem(r.getLong("id"),r.getLong("version"),MailReplyDraftState.valueOf(r.getString("state")),
                 MailReplyDraftTarget(r.getLong("expert_contact_id"),MailReplyDraftKind.valueOf(r.getString("target_kind")),r.getLong("inbound_processing_id"),r.getString("account_scope")),
-                r.getString("subject"),r.getString("preview").orEmpty(),r.getTimestamp("updated_at").toLocalDateTime(),r.getBoolean("contact_exists"),r.getString("expert_name"),r.getString("expert_email")) })
+                r.getString("subject"),r.getString("preview").orEmpty(),r.getTimestamp("updated_at").toLocalDateTime(),r.getBoolean("contact_exists"),r.getString("expert_name"),r.getString("expert_email"),
+                r.getString("updated_by_username")) })
         return MailReplyDraftList(items,total,page,size)
     }
     fun summaries(owner: String, scope: String?, contacts: List<Long>): MailReplyDraftSummaries {

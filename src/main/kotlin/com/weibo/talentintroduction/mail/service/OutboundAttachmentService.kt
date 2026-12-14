@@ -132,7 +132,7 @@ class OutboundAttachmentService(
     ): OutboundMailFile {
         val operator = normalizeOperator(authenticatedUsername)
         val attachment = loadOwned(contactId, attachmentId)
-        if (attachment.createdBy != operator) {
+        if (!canAccessAttachment(attachment.createdBy, operator)) {
             throw OutboundAttachmentException.notFound(NOT_AVAILABLE_MESSAGE)
         }
         return readVerifiedFile(attachment)
@@ -155,7 +155,7 @@ class OutboundAttachmentService(
         }
         val operator = normalizeOperator(authenticatedUsername)
         val attachments = loadOrdered(contactId, attachmentIds)
-        attachments.firstOrNull { it.createdBy != operator }?.let {
+        attachments.firstOrNull { !canAccessAttachment(it.createdBy, operator) }?.let {
             throw OutboundAttachmentException.notFound(NOT_AVAILABLE_MESSAGE)
         }
         val files = attachments.map { readVerifiedFile(it) }
@@ -176,7 +176,7 @@ class OutboundAttachmentService(
         }
         val operator = normalizeOperator(authenticatedUsername)
         val attachments = loadOrdered(contactId, attachmentIds)
-        attachments.firstOrNull { it.createdBy != operator }?.let {
+        attachments.firstOrNull { !canAccessAttachment(it.createdBy, operator) }?.let {
             throw OutboundAttachmentException.notFound(NOT_AVAILABLE_MESSAGE)
         }
         return attachments.map { snapshotOf(it) }
@@ -192,6 +192,11 @@ class OutboundAttachmentService(
     // ------------------------------------------------------------------
     // 内部
     // ------------------------------------------------------------------
+
+    private fun canAccessAttachment(createdBy: String, operator: String): Boolean =
+        createdBy == operator ||
+            (com.weibo.talentintroduction.auth.config.MailReadOnlyPolicy.isSharedAdminWorkspace(createdBy) &&
+                com.weibo.talentintroduction.auth.config.MailReadOnlyPolicy.isSharedAdminWorkspace(operator))
 
     private fun loadOwned(contactId: Long, attachmentId: String): OutboundMailAttachment =
         repository.findAllByExpertContactIdAndIdIn(contactId, listOf(attachmentId)).singleOrNull()

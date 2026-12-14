@@ -51,7 +51,7 @@ class MailReplyDraftServiceTest {
         val t = MailReplyDraftTarget(11,MailReplyDraftKind.INBOUND,7,"real")
         `when`(inbound.findById(7)).thenReturn(Optional.of(InboundMailProcessing(senderAccountCode="other",imapUid=1,messageId=null,fromEmail="expert@test",subject=null,receivedAt=now,processStatus="MANUAL_REVIEW",processReason="TEST",expertContactId=11)))
         failure(HttpStatus.UNPROCESSABLE_ENTITY) { service.save("A",t,MailReplyDraftSaveRequest(0,MailReplyDraftContent())) }
-        verify(repository,never()).insert(anyString(),anyTarget(),anyContent(),anyString(),anyTime())
+        verify(repository,never()).insert(anyString(),anyTarget(),anyContent(),anyString(),anyTime(),anyString())
     }
     @Test fun `closed drafts remain readable and ordinary saves never resurrect them`() {
         val closed = row(3,MailReplyDraftState.DISCARDED)
@@ -69,7 +69,7 @@ class MailReplyDraftServiceTest {
         failure(HttpStatus.UNPROCESSABLE_ENTITY) { service.save("A",target,MailReplyDraftSaveRequest(1,MailReplyDraftContent(subject="s".repeat(256)))) }
         failure(HttpStatus.PAYLOAD_TOO_LARGE) { service.save("A",target,MailReplyDraftSaveRequest(1,MailReplyDraftContent(text="界".repeat(350000)))) }
         failure(HttpStatus.UNPROCESSABLE_ENTITY) { service.save("A",target,MailReplyDraftSaveRequest(1,MailReplyDraftContent(context=MailReplyDraftContext(schemaVersion=2)))) }
-        verify(repository,never()).save(anyString(),anyLong(),anyLong(),anyState(),anyContent(),anyString(),anyTime())
+        verify(repository,never()).save(anyString(),anyLong(),anyLong(),anyState(),anyContent(),anyString(),anyTime(),anyString())
     }
     @Test fun `typed meeting rag rich text and followup roundtrip excludes unknown fields`() {
         val context = MailReplyDraftContext(qa=MailReplyDraftQa(listOf("fact.1"),"fp","原文"),requestId="5a7c7ea7-c426-458a-914c-93e477d3baf6",
@@ -97,14 +97,14 @@ class MailReplyDraftServiceTest {
         existing(old); `when`(contacts.existsById(11)).thenReturn(false); `when`(repository.findOwned("A",10)).thenReturn(old)
         assertFalse(service.getTarget("A",target).contactExists)
         failure(HttpStatus.UNPROCESSABLE_ENTITY) { service.save("A",target,MailReplyDraftSaveRequest(1,MailReplyDraftContent())) }
-        `when`(repository.discard(eq("A") ?: "A",eq(10L),eq(1L),anyTime())).thenReturn(true)
+        `when`(repository.discard(eq("A") ?: "A",eq(10L),eq(1L),anyTime(),eq("A") ?: "A")).thenReturn(true)
         assertEquals(2L,service.discard("A",10,1).version)
         verify(contacts,never()).deleteById(anyLong())
     }
     @Test fun `empty save stays active preserves created time and attempt binding`() {
         val old = row(content=MailReplyDraftContent(text="previous")).copy(sendAttemptId=71,sendVersion=1,sendAttemptStatus="SENDING")
         existing(old)
-        `when`(repository.save(eq("A") ?: "A",eq(10L),eq(1L),eq(MailReplyDraftState.ACTIVE) ?: MailReplyDraftState.ACTIVE,anyContent(),anyString(),anyTime())).thenReturn(true)
+        `when`(repository.save(eq("A") ?: "A",eq(10L),eq(1L),eq(MailReplyDraftState.ACTIVE) ?: MailReplyDraftState.ACTIVE,anyContent(),anyString(),anyTime(),eq("A") ?: "A")).thenReturn(true)
         val saved = service.save("A",target,MailReplyDraftSaveRequest(1,MailReplyDraftContent(subject="😀".repeat(255))))
         assertEquals(2L,saved.version); assertEquals("",saved.content!!.text); assertEquals(now,saved.createdAt)
         assertEquals(71L,saved.sendAttemptId); assertEquals(1L,saved.sendVersion)
@@ -112,16 +112,16 @@ class MailReplyDraftServiceTest {
     }
     @Test fun `exact aggregate byte boundary accepts and one byte over rejects`() {
         existing(row())
-        `when`(repository.save(eq("A") ?: "A",eq(10L),eq(1L),eq(MailReplyDraftState.ACTIVE) ?: MailReplyDraftState.ACTIVE,anyContent(),anyString(),anyTime())).thenReturn(true)
+        `when`(repository.save(eq("A") ?: "A",eq(10L),eq(1L),eq(MailReplyDraftState.ACTIVE) ?: MailReplyDraftState.ACTIVE,anyContent(),anyString(),anyTime(),eq("A") ?: "A")).thenReturn(true)
         val overhead = MailReplyDraftContextCodec.serialize(MailReplyDraftContext()).toByteArray(Charsets.UTF_8).size
         val text = "x".repeat(MAIL_REPLY_DRAFT_MAX_BYTES - overhead - 3) + "界"
         assertEquals(text,service.save("A",target,MailReplyDraftSaveRequest(1,MailReplyDraftContent(text=text))).content!!.text)
         failure(HttpStatus.PAYLOAD_TOO_LARGE) { service.save("A",target,MailReplyDraftSaveRequest(1,MailReplyDraftContent(text=text+"x"))) }
-        verify(repository,times(1)).save(eq("A") ?: "A",eq(10L),eq(1L),eq(MailReplyDraftState.ACTIVE) ?: MailReplyDraftState.ACTIVE,anyContent(),anyString(),anyTime())
+        verify(repository,times(1)).save(eq("A") ?: "A",eq(10L),eq(1L),eq(MailReplyDraftState.ACTIVE) ?: MailReplyDraftState.ACTIVE,anyContent(),anyString(),anyTime(),eq("A") ?: "A")
     }
     @Test fun `uploading context recovers as failed without file access`() {
         existing(row())
-        `when`(repository.save(eq("A") ?: "A",eq(10L),eq(1L),eq(MailReplyDraftState.ACTIVE) ?: MailReplyDraftState.ACTIVE,anyContent(),anyString(),anyTime())).thenReturn(true)
+        `when`(repository.save(eq("A") ?: "A",eq(10L),eq(1L),eq(MailReplyDraftState.ACTIVE) ?: MailReplyDraftState.ACTIVE,anyContent(),anyString(),anyTime(),eq("A") ?: "A")).thenReturn(true)
         val content = MailReplyDraftContent(context=MailReplyDraftContext(outboundAttachmentDraft=MailReplyDraftAttachments(3,listOf(MailReplyDraftAttachmentItem("upload-1","uploading",filename="unfinished.bin")))))
         val item = service.save("A",target,MailReplyDraftSaveRequest(1,content)).content!!.context.outboundAttachmentDraft!!.items.single()
         assertEquals("failed",item.state); assertEquals("上传未完成，请重新选择文件",item.error)
@@ -146,7 +146,19 @@ class MailReplyDraftServiceTest {
         assertThrows(denied) { service.completedBinding("user1", MailReplyDraftRef(10, 1), 11, null, null) }
         verifyNoInteractions(attachments, contacts, inbound, accounts)
         verify(repository, never()).findTarget("user1", target)
-        verify(repository, never()).discard(anyString(), anyLong(), anyLong(), anyTime())
+        verify(repository, never()).discard(anyString(), anyLong(), anyLong(), anyTime(), anyString())
+    }
+
+    @Test fun `fyl shares admin draft workspace and records updatedByUsername as fyl`() {
+        val adminRow = row().copy(username = "admin", updatedByUsername = "admin")
+        `when`(contacts.existsById(11)).thenReturn(true)
+        `when`(repository.findTarget("admin", target)).thenReturn(adminRow)
+        `when`(repository.save(eq("admin") ?: "admin", eq(10L), eq(1L), eq(MailReplyDraftState.ACTIVE) ?: MailReplyDraftState.ACTIVE, anyContent(), anyString(), anyTime(), eq("fyl") ?: "fyl")).thenReturn(true)
+
+        val saved = service.save("fyl", target, MailReplyDraftSaveRequest(1, MailReplyDraftContent(subject = "Hi", text = "draft by fyl")))
+        assertEquals("fyl", saved.updatedByUsername)
+        assertEquals(2L, saved.version)
+        verify(repository).save(eq("admin") ?: "admin", eq(10L), eq(1L), eq(MailReplyDraftState.ACTIVE) ?: MailReplyDraftState.ACTIVE, anyContent(), anyString(), anyTime(), eq("fyl") ?: "fyl")
     }
 
     @Test fun `restricted draft real inbound target is checked even when an existing row is found`() {

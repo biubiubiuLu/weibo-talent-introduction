@@ -283,8 +283,17 @@ class UnmatchedInboundMailController(
         // 06 (I-1): 通用附件身份只取会话（AuthInterceptor 保证生产必已登录）；直接调用
         // （测试/内部）可省略，无附件路径完全不依赖它。
         servletRequest: HttpServletRequest? = null
-    ): PendingMailSendResult =
-        pendingMailOperationService.sendManualRichReply(
+    ): PendingMailSendResult {
+        val actor = servletRequest.sessionUsernameOrNull()
+        if (MailReadOnlyPolicy.isRestrictedAdmin(actor) &&
+            (request.meeting == null || request.previewAttachmentSha256.isNullOrBlank())
+        ) {
+            throw com.weibo.talentintroduction.auth.config.MailReadAccessDeniedException(
+                MailReadOnlyPolicy.RESTRICTED_ADMIN_FORBIDDEN,
+                "当前账号仅允许更新草稿或发送会议邀请，不允许普通人工发送"
+            )
+        }
+        return pendingMailOperationService.sendManualRichReply(
             inboundProcessingId = id,
             senderAccountCode = request.senderAccountCode,
             subject = request.subject,
@@ -309,10 +318,11 @@ class UnmatchedInboundMailController(
             previewAttachmentSha256 = request.previewAttachmentSha256,
             // 06 (T1/I-1): 透传附件 id 与会话身份；identity 绝不取请求体 operatorName。
             attachmentIds = request.attachmentIds,
-            authenticatedUsername = servletRequest.sessionUsernameOrNull(),
+            authenticatedUsername = actor,
             draftRef = request.draftRef,
             delayExpectedRevision = request.delayExpectedRevision, cc = request.cc
         )
+    }
 
     @ExceptionHandler(MailReplyDraftException::class)
     fun draftError(ex: MailReplyDraftException): ResponseEntity<Any> = ResponseEntity.status(ex.status).body(

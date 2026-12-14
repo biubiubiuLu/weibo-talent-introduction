@@ -48,7 +48,8 @@ data class MailReplyDraftRow(
     val id: Long, val username: String, val target: MailReplyDraftTarget, val version: Long, val state: MailReplyDraftState,
     val subject: String?, val html: String?, val text: String?, val contextJson: String?,
     val sendAttemptId: Long?, val sendVersion: Long?, val createdAt: LocalDateTime, val updatedAt: LocalDateTime,
-    val contactExists: Boolean = true, val expertName: String? = null, val expertEmail: String? = null, val sendAttemptStatus: String? = null
+    val contactExists: Boolean = true, val expertName: String? = null, val expertEmail: String? = null, val sendAttemptStatus: String? = null,
+    val updatedByUsername: String? = null
 )
 data class MailReplyDraftDetail(
     val id: Long? = null, val version: Long = 0, val state: MailReplyDraftState? = null,
@@ -56,12 +57,14 @@ data class MailReplyDraftDetail(
     val createdAt: LocalDateTime? = null, val updatedAt: LocalDateTime? = null,
     val contactExists: Boolean = true, val expertName: String? = null, val expertEmail: String? = null,
     val sendAttemptId: Long? = null, val sendVersion: Long? = null, val sendAttemptStatus: String? = null,
-    val attachmentDownloads: Map<String, String> = emptyMap(), val attachmentsSendable: Boolean = true
+    val attachmentDownloads: Map<String, String> = emptyMap(), val attachmentsSendable: Boolean = true,
+    val updatedByUsername: String? = null
 )
 data class MailReplyDraftListItem(
     val id: Long, val version: Long, val state: MailReplyDraftState, val target: MailReplyDraftTarget,
     val subject: String?, val preview: String, val updatedAt: LocalDateTime,
-    val contactExists: Boolean, val expertName: String?, val expertEmail: String?
+    val contactExists: Boolean, val expertName: String?, val expertEmail: String?,
+    val updatedByUsername: String? = null
 )
 data class MailReplyDraftList(val items: List<MailReplyDraftListItem>, val total: Long, val page: Int, val size: Int)
 data class MailReplyDraftSummary(val contactId: Long, val count: Long)

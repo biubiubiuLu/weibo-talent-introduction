@@ -70,6 +70,18 @@ class AuthInterceptor(
             expertMailPermissionGuard.authorize(username, handler, request)
         }
 
+        if (MailReadOnlyPolicy.isRestrictedAdmin(username) &&
+            !MailReadOnlyPolicy.isRestrictedAdminAllowed(handler, request.method)
+        ) {
+            writeErrorResponse(
+                response,
+                HttpServletResponse.SC_FORBIDDEN,
+                MailReadOnlyPolicy.RESTRICTED_ADMIN_FORBIDDEN,
+                "当前账号无权访问该资源"
+            )
+            return false
+        }
+
         return true
     }
 

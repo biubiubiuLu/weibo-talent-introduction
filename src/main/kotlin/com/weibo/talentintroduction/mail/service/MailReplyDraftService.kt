@@ -35,10 +35,14 @@ class MailReplyDraftService(
     private val permissionGuard: ExpertMailPermissionGuard
 ) {
     private val mailContent = MailContentService()
+    /** 超管与受限管理员共享同一个草稿命名空间（username='admin'），由 updated_by_username 记录真实编辑人；user1 独立隔离。 */
+    private fun storageOwner(actor: String): String =
+        if (MailReadOnlyPolicy.isRestrictedAdmin(actor)) MailReadOnlyPolicy.ADMIN_USERNAME else actor
+
     fun getTarget(owner: String, target: MailReplyDraftTarget): MailReplyDraftDetail {
         identity(owner); targetShape(target)
         authorizeTarget(owner, target)
-        val row = repository.findTarget(owner,target)
+        val row = repository.findTarget(storageOwner(owner), target)
         if (row != null) return detail(row)
         validateTarget(target)
         return MailReplyDraftDetail(target=target)
@@ -51,9 +55,10 @@ class MailReplyDraftService(
     fun save(owner: String, target: MailReplyDraftTarget, request: MailReplyDraftSaveRequest): MailReplyDraftDetail {
         identity(owner); targetShape(target)
         authorizeTarget(owner, target)
+        val ownerKey = storageOwner(owner)
         if (request.expectedVersion < 0) invalid("非法 expectedVersion")
-        repository.lockTargetRow(owner,target)
-        var existing = repository.findTarget(owner,target)
+        repository.lockTargetRow(ownerKey, target)
+        var existing = repository.findTarget(ownerKey, target)
         requireNotQueued(existing)
         if (existing == null) {
             if (request.expectedVersion != 0L || request.reopen) conflict(null)
@@ -73,11 +78,12 @@ class MailReplyDraftService(
         if (bytes > MAIL_REPLY_DRAFT_MAX_BYTES) throw MailReplyDraftException(HttpStatus.PAYLOAD_TOO_LARGE,"DRAFT_TOO_LARGE","草稿文本总量超过1MiB")
         val now = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS)
         if (existing == null) {
-            val id = try { repository.insert(owner,target,content,json,now) } catch (e: DuplicateKeyException) { conflict(repository.findTarget(owner,target)) }
-            return detail(owned(owner,id))
+            val id = try { repository.insert(ownerKey,target,content,json,now,updatedBy=owner) } catch (e: DuplicateKeyException) { conflict(repository.findTarget(ownerKey,target)) }
+            return detail(owned(ownerKey,id))
         }
-        if (!repository.save(owner,existing.id,existing.version,existing.state,content,json,now)) conflict(owned(owner,existing.id))
+        if (!repository.save(ownerKey,existing.id,existing.version,existing.state,content,json,now,updatedBy=owner)) conflict(owned(ownerKey,existing.id))
         return detail(existing.copy(version=existing.version+1,state=MailReplyDraftState.ACTIVE,subject=content.subject,html=content.html,text=content.text,contextJson=json,updatedAt=now,
+            updatedByUsername=owner,
             sendAttemptId=if (existing.state == MailReplyDraftState.ACTIVE) existing.sendAttemptId else null,
             sendVersion=if (existing.state == MailReplyDraftState.ACTIVE) existing.sendVersion else null,
             sendAttemptStatus=if (existing.state == MailReplyDraftState.ACTIVE) existing.sendAttemptStatus else null))
@@ -85,7 +91,8 @@ class MailReplyDraftService(
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
     fun discard(owner: String, id: Long, expectedVersion: Long): MailReplyDraftDetail {
         identity(owner)
-        repository.lockOwned(owner,id)
+        val ownerKey = storageOwner(owner)
+        repository.lockOwned(ownerKey,id)
         val row = authorizedOwned(owner,id)
         if (expectedVersion <= 0 || row.version != expectedVersion) conflict(row)
         if (row.state != MailReplyDraftState.ACTIVE) return detail(row)
@@ -94,19 +101,19 @@ class MailReplyDraftService(
             throw MailReplyDraftException(HttpStatus.CONFLICT,"DRAFT_SEND_IN_PROGRESS","草稿正在发送，不能放弃",row.version,row.state)
         }
         val now = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS)
-        if (!repository.discard(owner,id,expectedVersion,now)) conflict(owned(owner,id))
-        return detail(row.copy(version=row.version+1,state=MailReplyDraftState.DISCARDED,subject=null,html=null,text=null,contextJson=null,updatedAt=now))
+        if (!repository.discard(ownerKey,id,expectedVersion,now,updatedBy=owner)) conflict(owned(ownerKey,id))
+        return detail(row.copy(version=row.version+1,state=MailReplyDraftState.DISCARDED,subject=null,html=null,text=null,contextJson=null,updatedAt=now,updatedByUsername=owner))
     }
     fun list(owner: String, search: String?, accountScope: String?, page: Int, size: Int): MailReplyDraftList {
         identity(owner); filterScope(accountScope)
         if (page < 0 || size !in 1..100) invalid("非法草稿分页")
-        return repository.list(owner,accountScope?.takeIf { it.isNotEmpty() },search,page,size)
+        return repository.list(storageOwner(owner),accountScope?.takeIf { it.isNotEmpty() },search,page,size)
     }
     fun summaries(owner: String, contactIds: List<Long>, accountScope: String?): MailReplyDraftSummaries {
         identity(owner); filterScope(accountScope)
         val ids = contactIds.distinct()
         if (ids.size > 100 || ids.any { it <= 0 }) invalid("contactIds最多100个真实id")
-        return repository.summaries(owner,accountScope?.takeIf { it.isNotEmpty() },ids)
+        return repository.summaries(storageOwner(owner),accountScope?.takeIf { it.isNotEmpty() },ids)
     }
 
     internal fun validateInboundSend(owner: String, ref: MailReplyDraftRef, target: MailReplyDraftTarget,
@@ -207,7 +214,8 @@ class MailReplyDraftService(
      */
     internal fun lockDelayedSource(owner: String, restore: DelayedDraftRestore): DelayedDraftSource {
         identity(owner)
-        val row = locked(owner, restore.draftId)
+        val ownerKey = storageOwner(owner)
+        val row = locked(ownerKey, restore.draftId)
         authorizeTarget(owner, row.target)
         val expected = MailReplyDraftTarget(
             restore.contactId,
@@ -220,7 +228,7 @@ class MailReplyDraftService(
             row.sendAttemptId != null && row.sendAttemptStatus == MailSendAttemptStatus.SENT) {
             val frozen = MailReplyDraftContent(restore.subject, restore.html, restore.text,
                 MailReplyDraftContextCodec.parse(restore.contextJson))
-            return DelayedDraftSource(row, ValidatedDraftSendRef(owner, row.id, restore.draftVersion,
+            return DelayedDraftSource(row, ValidatedDraftSendRef(ownerKey, row.id, restore.draftVersion,
                 row.target, frozen, row.sendAttemptId, row.sendVersion), true)
         }
         if (row.target != expected || row.state != MailReplyDraftState.ACTIVE) {
@@ -239,7 +247,7 @@ class MailReplyDraftService(
 
     /** fast-p 03：状态迁移只锁源行（不比较内容、不改变版本），保持源→attempt→job 锁序。 */
     internal fun lockDelayedTransition(owner: String, draftId: Long): MailReplyDraftRow? =
-        repository.lockOwned(owner, draftId)
+        repository.lockOwned(storageOwner(owner), draftId)
 
     /** fast-p 03：把当前草稿版本绑定到已存在的 attempt（重排/重试）。 */
     internal fun bindDelayed(ref: ValidatedDraftSendRef, attemptId: Long) {
@@ -364,7 +372,7 @@ class MailReplyDraftService(
         if (MailReadOnlyPolicy.isReader(owner)) validateTarget(target)
     }
     private fun authorizedOwned(owner: String, id: Long): MailReplyDraftRow =
-        owned(owner, id).also { authorizeTarget(owner, it.target) }
+        owned(storageOwner(owner), id).also { authorizeTarget(owner, it.target) }
     private fun normalizeAttachments(owner: String, target: MailReplyDraftTarget, content: MailReplyDraftContent, existing: MailReplyDraftRow?): MailReplyDraftContent {
         MailReplyDraftContextCodec.validate(content.context)
         val field = content.context.outboundAttachmentDraft ?: return content
@@ -399,7 +407,7 @@ class MailReplyDraftService(
         }) }
         return MailReplyDraftDetail(row.id,row.version,row.state,row.target,
             content?.let { it.copy(context=it.context.copy(outboundAttachmentDraft=restored)) },row.createdAt,row.updatedAt,row.contactExists,row.expertName,row.expertEmail,
-            row.sendAttemptId,row.sendVersion,row.sendAttemptStatus,downloads,sendable)
+            row.sendAttemptId,row.sendVersion,row.sendAttemptStatus,downloads,sendable,row.updatedByUsername ?: row.username)
     }
     private fun conflict(row: MailReplyDraftRow?, closed: Boolean = false): Nothing = throw MailReplyDraftException(HttpStatus.CONFLICT,
         if (closed) "DRAFT_CLOSED" else "DRAFT_VERSION_CONFLICT",if (closed) "草稿已关闭，请显式重新编辑" else "草稿版本冲突，请重新读取",row?.version,row?.state)
