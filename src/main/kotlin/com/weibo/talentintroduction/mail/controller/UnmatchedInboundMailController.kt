@@ -110,8 +110,8 @@ class UnmatchedInboundMailController(
             pageOffset = pageOffset,
             unmatchedOnly = unmatchedOnly,
             query = query,
-            actor = servletRequest.sessionUsernameOrNull()?.takeIf { it.isNotBlank() }
-                ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录")
+            actor = MailReadOnlyPolicy.workspaceOwnerOf(servletRequest.sessionUsernameOrNull()?.takeIf { it.isNotBlank() }
+                ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "未登录"))
         )
         val contactIds = result.records.mapNotNull { it.expertContactId }.distinct()
         val contactsMap = if (contactIds.isNotEmpty()) {

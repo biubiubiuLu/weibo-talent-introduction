@@ -1249,8 +1249,9 @@ class PendingMailOperationService(
             }
         }
         checked(DelayedReplyPublicError.ACCESS_CHANGED) {
-            require(actor == "admin" || actor == "user1")
+            require(MailReadOnlyPolicy.isAllowedLoginUsername(actor))
             if (isInitialOutreach) MailReadOnlyPolicy.requireAdmin(actor)
+            if (MailReadOnlyPolicy.isRestrictedAdmin(actor)) require(p.calendarAttachment != null)
             expertMailPermissionGuard.requireDelayedActor(actor)
             expertMailPermissionGuard.requireFull(actor, p.contactId)
         }
@@ -1303,7 +1304,7 @@ class PendingMailOperationService(
         var reviewRef: MailReviewSendRef? = null
         when (val restore = snapshot.restore) {
             is DelayedDraftRestore -> checked(DelayedReplyPublicError.SOURCE_CHANGED) {
-                require(restore.owner == actor)
+                require(restore.owner == MailReadOnlyPolicy.workspaceOwnerOf(actor))
                 val source = requireNotNull(mailReplyDraftService).lockDelayedSource(actor, restore)
                 require(source.contentMatches)
                 draftRef = requireNotNull(source.ref)

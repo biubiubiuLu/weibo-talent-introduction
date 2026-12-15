@@ -3,6 +3,7 @@ package com.weibo.talentintroduction.mail.controller
 import com.fasterxml.jackson.databind.JsonNode
 import com.weibo.talentintroduction.auth.config.AuthSessionKeys
 import com.weibo.talentintroduction.auth.config.MailReadAccessDeniedException
+import com.weibo.talentintroduction.auth.config.MailReadOnlyPolicy
 import com.weibo.talentintroduction.mail.repository.DelayedManualReplyRepository
 import com.weibo.talentintroduction.mail.service.*
 import org.springframework.http.ResponseEntity
@@ -29,7 +30,12 @@ class DelayedManualReplyController(
             DelayedManualReplyOriginKind.DRAFT -> "mailbox_reply_draft"
             DelayedManualReplyOriginKind.REVIEW -> "mailbox_review_draft"
         }
-        val parameters = mapOf("contact" to contactId, "origin" to originId, "kind" to originKind.name, "actor" to actor)
+        val parameters = mapOf(
+            "contact" to contactId,
+            "origin" to originId,
+            "kind" to originKind.name,
+            "actor" to MailReadOnlyPolicy.workspaceOwnerOf(actor)
+        )
         if (jdbc.queryForList("SELECT id FROM $table WHERE id=:origin AND expert_contact_id=:contact", parameters).isEmpty()) notFound()
         val source = if (originKind == DelayedManualReplyOriginKind.LEGACY)
             "JSON_EXTRACT(snapshot_json,'$.payload.inboundProcessingId')=:origin" else "origin_id=:origin"
@@ -90,7 +96,7 @@ class DelayedManualReplyController(
             }
             is DelayedDraftRestore -> {
                 if (row.originKind != DelayedManualReplyOriginKind.DRAFT || row.originId != restore.draftId ||
-                    row.originVersion != restore.draftVersion || row.actorUsername != restore.owner) invalid()
+                    row.originVersion != restore.draftVersion || MailReadOnlyPolicy.workspaceOwnerOf(row.actorUsername) != restore.owner) invalid()
                 restore
             }
             is DelayedReviewRestore -> conflict()
@@ -138,7 +144,7 @@ class DelayedManualReplyController(
     }
 
     private fun read(actor: String, contactId: Long) {
-        if (actor != "admin" && actor != "user1") forbidden()
+        if (!MailReadOnlyPolicy.isAllowedLoginUsername(actor)) forbidden()
         if (contactId <= 0) invalid()
         guard.requireRead(actor, contactId)
     }
