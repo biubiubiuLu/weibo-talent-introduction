@@ -5,19 +5,19 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Weibo Talent Introduction Console — 人才引进系统</title>
-    <script src="console-theme.js?v=20261216-calendar-nav-tab-fix"></script>
+    <script src="console-theme.js?v=20261216-mailbox-meeting-filter"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=20261216-calendar-nav-tab-fix">
-    <link rel="stylesheet" href="expert-materials.css?v=20261216-calendar-nav-tab-fix">
-    <link rel="stylesheet" href="mailbox-chat.css?v=20261216-calendar-nav-tab-fix">
-    <link rel="stylesheet" href="meeting-confirmation.css?v=20261216-calendar-nav-tab-fix">
-    <link rel="stylesheet" href="world-clock.css?v=20261216-calendar-nav-tab-fix">
-<link rel="stylesheet" href="meeting-records.css?v=20261216-calendar-nav-tab-fix">
-<link rel="stylesheet" href="contact-details.css?v=20261216-calendar-nav-tab-fix">
-    <link rel="stylesheet" href="console-shell.css?v=20261216-calendar-nav-tab-fix">
-    <link rel="stylesheet" href="console-theme.css?v=20261216-calendar-nav-tab-fix">
+    <link rel="stylesheet" href="styles.css?v=20261216-mailbox-meeting-filter">
+    <link rel="stylesheet" href="expert-materials.css?v=20261216-mailbox-meeting-filter">
+    <link rel="stylesheet" href="mailbox-chat.css?v=20261216-mailbox-meeting-filter">
+    <link rel="stylesheet" href="meeting-confirmation.css?v=20261216-mailbox-meeting-filter">
+    <link rel="stylesheet" href="world-clock.css?v=20261216-mailbox-meeting-filter">
+<link rel="stylesheet" href="meeting-records.css?v=20261216-mailbox-meeting-filter">
+<link rel="stylesheet" href="contact-details.css?v=20261216-mailbox-meeting-filter">
+    <link rel="stylesheet" href="console-shell.css?v=20261216-mailbox-meeting-filter">
+    <link rel="stylesheet" href="console-theme.css?v=20261216-mailbox-meeting-filter">
 </head>
 <body class="console-ui console-nav-collapsed">
 <!-- Login Overlay -->
@@ -2575,21 +2575,21 @@
 <dialog id="meetingEditor" class="cr-dialog cr-meeting-dialog"><form id="meetingForm"><header class="cr-dialoghead"><div><span class="cr-eyebrow">会议记录</span><h2 id="meetingEditorTitle">添加会议记录</h2></div><button class="button cr-iconbtn" type="button" data-close="meetingEditor" aria-label="关闭会议编辑">×</button></header><div class="cr-dialogbody"><div class="cr-editor-expert" id="meetingExpert"></div><div class="cr-formgrid"><label class="cr-full">会议主题 <span class="cr-required">*</span><input name="title" placeholder="例如：企业技术对接会" maxlength="200" required></label><label>会议时间 <span class="cr-labelhint">北京时间</span><input type="datetime-local" name="time"></label><label>参会人<input name="participants" placeholder="填写姓名，多人用逗号分隔" maxlength="500"></label><label class="cr-full">会议纪要<textarea name="minutes" rows="7" placeholder="讨论事项：&#10;会议结论：&#10;后续行动：" maxlength="10000"></textarea></label></div><div class="cr-fileheading"><h3>会议视频 <span id="fileCount" class="cr-count"></span></h3><button class="button cr-btn" id="pickVideo" type="button">＋ 添加视频</button><input id="videoInput" type="file" accept=".mp4,.mov,.webm" multiple hidden></div><p class="cr-hint">MP4 / MOV / WebM · 单个最大 1 GiB · 名称可修改，扩展名固定</p><div id="fileQueue" class="cr-filequeue"></div><p id="meetingError" class="cr-error" role="alert" hidden></p></div><footer class="cr-dialogfoot"><span class="cr-muted cr-footnote">先保存会议记录，再逐个上传视频。</span><button class="button cr-btn" type="button" data-close="meetingEditor">取消</button><button class="button cr-btn primary cr-primary" type="submit">保存并上传</button></footer></form></dialog>
 <dialog id="playerDialog" class="cr-dialog cr-player-dialog"><header class="cr-dialoghead"><h2 id="playerTitle">会议视频</h2><button class="button cr-iconbtn" type="button" data-close="playerDialog" aria-label="关闭视频">×</button></header><video id="player" controls preload="metadata"></video><p class="cr-hint" id="playerHint">若浏览器不支持该编码，可下载原视频观看。</p></dialog>
 <!-- App Core controller -->
-<script src="console-shell.js?v=20261216-calendar-nav-tab-fix"></script>
+<script src="console-shell.js?v=20261216-mailbox-meeting-filter"></script>
 <script src="task-modal-runtime.js"></script>
-<script src="trust-reply-workbench.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="expert-materials.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="meeting-confirmation.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="expert-mail-settings.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="mailbox-chat.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="contact-history.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="meeting-records.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="contact-details.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="discovery-paper-reprocess.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="discovery-papers.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="discovery-recheck.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="mailbox-readonly.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="app.js?v=20261216-calendar-nav-tab-fix"></script>
-<script src="world-clock.js?v=20261216-calendar-nav-tab-fix"></script>
+<script src="trust-reply-workbench.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="expert-materials.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="meeting-confirmation.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="expert-mail-settings.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="mailbox-chat.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="contact-history.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="meeting-records.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="contact-details.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="discovery-paper-reprocess.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="discovery-papers.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="discovery-recheck.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="mailbox-readonly.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="app.js?v=20261216-mailbox-meeting-filter"></script>
+<script src="world-clock.js?v=20261216-mailbox-meeting-filter"></script>
 </body>
 </html>

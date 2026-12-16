@@ -134,11 +134,17 @@ class MailboxConversationService(
         accessLevel: String = "ALL",
         draftsOnly: Boolean = false,
         projection: ConversationProjection = ConversationProjection.FULL,
-        staleFollowUpOnly: Boolean = false
+        staleFollowUpOnly: Boolean = false,
+        meetingFilter: String = "ALL",
+        sortBy: String = "DEFAULT"
     ): ConversationListResponse {
         val reader = MailReadOnlyPolicy.isReader(username)
         require(accessLevel in setOf("ALL", "READ", "FULL")) { "非法 accessLevel" }
         require(expertScope in setOf("ALL", "USER1_FULL", "PENDING_REVIEW")) { "非法 expertScope" }
+        val normalizedMeetingFilter = meetingFilter.trim().uppercase().ifEmpty { "ALL" }
+        require(normalizedMeetingFilter in setOf("ALL", "HAS_MEETING", "NO_MEETING")) { "非法 meetingFilter" }
+        val normalizedSortBy = sortBy.trim().uppercase().ifEmpty { "DEFAULT" }
+        require(normalizedSortBy in setOf("DEFAULT", "MEETING_TIME_DESC", "MEETING_TIME_ASC")) { "非法 sortBy" }
         if (expertScope != "ALL") MailReadOnlyPolicy.requireAdmin(username)
         if (reader && reviewPendingOnly) {
             throw MailReadAccessDeniedException(
@@ -192,7 +198,9 @@ class MailboxConversationService(
             accessLevel = accessLevel,
             draftsOnly = draftsOnly,
             staleFollowUpOnly = staleFollowUpOnly,
-            staleFollowUpCutoff = if (staleFollowUpOnly) LocalDateTime.now().minusDays(MailboxConversationRepository.STALE_FOLLOW_UP_DAYS) else null
+            staleFollowUpCutoff = if (staleFollowUpOnly) LocalDateTime.now().minusDays(MailboxConversationRepository.STALE_FOLLOW_UP_DAYS) else null,
+            meetingFilter = normalizedMeetingFilter,
+            sortBy = normalizedSortBy
         )
         val sessionUser = MailReadOnlyPolicy.workspaceOwnerOf(username)
         // Toolbar counts ignore mutually exclusive chips, including an empty chip result/page.

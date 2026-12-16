@@ -2013,6 +2013,37 @@
                 fieldsRoot.insertBefore(label, fieldsRoot.firstChild);
                 renderExpertScope();
             }
+            const scopeSelect = fieldsRoot.querySelector("#mailboxFilterExpertScope");
+            const scopeLabel = scopeSelect ? scopeSelect.parentNode : null;
+            let insertAnchor = scopeLabel ? scopeLabel.nextSibling : fieldsRoot.firstChild;
+            if (!fieldsRoot.querySelector("#mailboxFilterMeeting")) {
+                const label = docRoot().createElement("label");
+                label.setAttribute("class", "mc-field");
+                label.appendChild(docRoot().createTextNode("会议排期"));
+                const select = docRoot().createElement("select");
+                select.setAttribute("id", "mailboxFilterMeeting");
+                select.setAttribute("aria-label", "会议排期");
+                select.innerHTML = '<option value="ALL">全部专家</option><option value="HAS_MEETING">有会议排期</option><option value="NO_MEETING">无会议排期</option>';
+                select.value = instance.filters.meetingFilter || "ALL";
+                label.appendChild(select);
+                fieldsRoot.insertBefore(label, insertAnchor);
+            }
+            const meetingSelect = fieldsRoot.querySelector("#mailboxFilterMeeting");
+            const meetingLabel = meetingSelect ? meetingSelect.parentNode : null;
+            insertAnchor = meetingLabel ? meetingLabel.nextSibling : insertAnchor;
+            if (!fieldsRoot.querySelector("#mailboxFilterSort")) {
+                const label = docRoot().createElement("label");
+                label.setAttribute("class", "mc-field");
+                label.appendChild(docRoot().createTextNode("排序方式"));
+                const select = docRoot().createElement("select");
+                select.setAttribute("id", "mailboxFilterSort");
+                select.setAttribute("aria-label", "排序方式");
+                select.innerHTML = '<option value="DEFAULT">默认排序</option><option value="MEETING_TIME_DESC">会议时间降序</option><option value="MEETING_TIME_ASC">会议时间升序</option>';
+                select.value = instance.filters.sortBy || "DEFAULT";
+                label.appendChild(select);
+                fieldsRoot.insertBefore(label, insertAnchor);
+            }
+            syncDirectionTagControl();
             // 账号/方向下拉的默认值（从真实节点读，不写死）
             const doc = docRoot();
             const accountSelect = filterControl("mailboxFilterAccountCode");
@@ -2064,8 +2095,11 @@
             }
             // 还原旧标签类别选项与文案
             const tagSelect = filterControl("mailboxFilterTag");
-            if (tagSelect && state.tagSelectOriginalHtml != null) {
-                tagSelect.innerHTML = state.tagSelectOriginalHtml;
+            if (tagSelect) {
+                tagSelect.disabled = false;
+                if (state.tagSelectOriginalHtml != null) {
+                    tagSelect.innerHTML = state.tagSelectOriginalHtml;
+                }
             }
             const searchBtn = filterControl("mailboxSearchBtn");
             if (searchBtn && state.searchBtnText != null && searchBtn.textContent !== state.searchBtnText) {
@@ -2266,7 +2300,19 @@
 
         function committedFilterCount() {
             const filters = instance.filters || {};
-            return FILTER_KEYS.filter((key) => String(filters[key] || "").trim() !== "").length + (instance.filters.expertScope ? 1 : 0);
+            return FILTER_KEYS.filter((key) => String(filters[key] || "").trim() !== "").length
+                + (filters.expertScope ? 1 : 0)
+                + (filters.meetingFilter && filters.meetingFilter !== "ALL" ? 1 : 0)
+                + (filters.sortBy && filters.sortBy !== "DEFAULT" ? 1 : 0);
+        }
+
+        function syncDirectionTagControl() {
+            const direction = filterControl("mailboxFilterDirection");
+            const tag = filterControl("mailboxFilterTag");
+            if (!direction || !tag) return;
+            const isOutbound = String(direction.value || "") === "OUTBOUND";
+            tag.disabled = isOutbound;
+            if (isOutbound) tag.value = "";
         }
 
         function renderFilterChrome() {
@@ -2343,8 +2389,13 @@
                 const el = filterControl(field.id);
                 values[field.key] = el ? String(el.value || "") : "";
             });
+            if (values.direction === "OUTBOUND") values.label = "";
             const scope = filterControl("mailboxFilterExpertScope");
             values.expertScope = scope && scope.value !== "ALL" ? String(scope.value || "") : "";
+            const meeting = filterControl("mailboxFilterMeeting");
+            values.meetingFilter = meeting && meeting.value !== "ALL" ? String(meeting.value || "") : "";
+            const sort = filterControl("mailboxFilterSort");
+            values.sortBy = sort && sort.value !== "DEFAULT" ? String(sort.value || "") : "";
             return values;
         }
 
@@ -2356,6 +2407,11 @@
             });
             const scope = filterControl("mailboxFilterExpertScope");
             if (scope) scope.value = instance.filters.expertScope || "ALL";
+            const meeting = filterControl("mailboxFilterMeeting");
+            if (meeting) meeting.value = instance.filters.meetingFilter || "ALL";
+            const sort = filterControl("mailboxFilterSort");
+            if (sort) sort.value = instance.filters.sortBy || "DEFAULT";
+            syncDirectionTagControl();
         }
 
         function setPopoverOpen(open) {
@@ -2436,6 +2492,8 @@
                 if (value) next[key] = value;
             });
             if (values.expertScope) next.expertScope = values.expertScope;
+            if (values.meetingFilter) next.meetingFilter = values.meetingFilter;
+            if (values.sortBy) next.sortBy = values.sortBy;
             const prevAccount = String(instance.filters.accountCode || "");
             saveBeforeScopeChange(prevAccount, next.accountCode);
             instance.filters = next;
@@ -2570,6 +2628,8 @@
             if (chipValues.suspendedOnly) params.set("suspendedOnly", "true");
             if (instance.filters.expertScope && instance.filters.expertScope !== "ALL") params.set("expertScope", instance.filters.expertScope);
             const filters = instance.filters || {};
+            if (filters.meetingFilter && filters.meetingFilter !== "ALL") params.set("meetingFilter", filters.meetingFilter);
+            if (filters.sortBy && filters.sortBy !== "DEFAULT") params.set("sortBy", filters.sortBy);
             if (filters.accountCode) params.set("accountCode", filters.accountCode);
             if (filters.direction) params.set("direction", filters.direction);
             if (filters.startDate) params.set("startDate", filters.startDate);
@@ -11956,9 +12016,22 @@
                 handleOutboundFileSelection(target);
                 return;
             }
-            if (!target.id) return;
+            const targetId = target.id || (target.getAttribute ? target.getAttribute("id") : "") || "";
+            if (!targetId) return;
             const inPopover = host.querySelector && host.querySelector("#mcFilterPopover");
             if (inPopover && inPopover.contains && inPopover.contains(target)) {
+                if (targetId === "mailboxFilterMeeting") {
+                    const sort = filterControl("mailboxFilterSort");
+                    if (sort) {
+                        if (target.value === "HAS_MEETING" && (!sort.value || sort.value === "DEFAULT")) {
+                            sort.value = "MEETING_TIME_DESC";
+                        } else if (target.value === "NO_MEETING") {
+                            sort.value = "DEFAULT";
+                        }
+                    }
+                } else if (targetId === "mailboxFilterDirection") {
+                    syncDirectionTagControl();
+                }
                 // 草稿态：不改已生效筛选，只清错误提示
                 clearFilterError();
             }

@@ -106,7 +106,9 @@ class MailboxConversationRepository(
         val draftsOnly: Boolean = false,
         /** 待追进：仅限当前用户跟进中、曾有真实回信、无待处理且未挂起、距最近一次真实回信超过 14 天。 */
         val staleFollowUpOnly: Boolean = false,
-        val staleFollowUpCutoff: LocalDateTime? = null
+        val staleFollowUpCutoff: LocalDateTime? = null,
+        val meetingFilter: String = "ALL",
+        val sortBy: String = "DEFAULT"
     )
 
     data class ConversationSummarySqlRow(
@@ -386,6 +388,17 @@ class MailboxConversationRepository(
      * 聚合先 GROUP BY 再排序 LIMIT；count 不受排序影响。
      */
     private fun orderByClause(filter: ConversationFilter): String {
+        if (filter.sortBy == "MEETING_TIME_DESC" || filter.sortBy == "MEETING_TIME_ASC") {
+            val aggregate = if (filter.sortBy == "MEETING_TIME_ASC") "MIN" else "MAX"
+            val direction = if (filter.sortBy == "MEETING_TIME_ASC") "ASC" else "DESC"
+            val meetingTime = "(SELECT $aggregate(mce_sort.starts_at_utc) FROM meeting_calendar_event mce_sort " +
+                "WHERE mce_sort.expert_contact_id = u.expert_contact_id AND mce_sort.status = 'ACTIVE')"
+            return listOf(
+                "CASE WHEN $meetingTime IS NULL THEN 1 ELSE 0 END ASC",
+                "$meetingTime $direction",
+                "u.expert_contact_id DESC"
+            ).joinToString(", ")
+        }
         val latestReply = "MAX(CASE WHEN u.source = 'INBOUND_PROCESSING' THEN u.event_at END)"
         val plainOrder = listOf(
             "CASE WHEN $latestReply IS NULL THEN 1 ELSE 0 END ASC",
@@ -953,8 +966,27 @@ class MailboxConversationRepository(
         clauses += """
             (:q IS NULL OR :q = ''
              OR ec.expert_name LIKE CONCAT('%', :q, '%')
-             OR ec.expert_email LIKE CONCAT('%', :q, '%'))
+             OR ec.expert_email LIKE CONCAT('%', :q, '%')
+             OR EXISTS (
+                 SELECT 1 FROM expert_email_alias eea_q
+                  WHERE eea_q.expert_contact_id = ec.id
+                    AND eea_q.email LIKE CONCAT('%', :q, '%')))
         """.trimIndent()
+        if (filter.meetingFilter == "HAS_MEETING") {
+            clauses += """
+                EXISTS (
+                    SELECT 1 FROM meeting_calendar_event mce_filter
+                     WHERE mce_filter.expert_contact_id = u.expert_contact_id
+                       AND mce_filter.status = 'ACTIVE')
+            """.trimIndent()
+        } else if (filter.meetingFilter == "NO_MEETING") {
+            clauses += """
+                NOT EXISTS (
+                    SELECT 1 FROM meeting_calendar_event mce_filter
+                     WHERE mce_filter.expert_contact_id = u.expert_contact_id
+                       AND mce_filter.status = 'ACTIVE')
+            """.trimIndent()
+        }
         if (filter.reviewPendingOnly || filter.expertScope == "PENDING_REVIEW") {
             clauses += """
                 EXISTS (

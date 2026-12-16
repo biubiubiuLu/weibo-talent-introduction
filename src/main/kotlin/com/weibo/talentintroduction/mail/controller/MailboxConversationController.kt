@@ -355,7 +355,9 @@ class MailboxConversationController(
         @RequestParam(defaultValue = "ALL") accessLevel: String = "ALL",
         @RequestParam(defaultValue = "false") draftsOnly: Boolean = false,
         @RequestParam(defaultValue = "FULL") projection: ConversationProjection = ConversationProjection.FULL,
-        @RequestParam(defaultValue = "false") staleFollowUpOnly: Boolean = false
+        @RequestParam(defaultValue = "false") staleFollowUpOnly: Boolean = false,
+        @RequestParam(defaultValue = "ALL") meetingFilter: String = "ALL",
+        @RequestParam(defaultValue = "DEFAULT") sortBy: String = "DEFAULT"
     ): ConversationListResponse = conversationService.listConversations(
         username = sessionUsername(request),
         q = q,
@@ -381,7 +383,9 @@ class MailboxConversationController(
         accessLevel = accessLevel,
         draftsOnly = draftsOnly,
         projection = projection,
-        staleFollowUpOnly = staleFollowUpOnly
+        staleFollowUpOnly = staleFollowUpOnly,
+        meetingFilter = meetingFilter,
+        sortBy = sortBy
     )
 
     @GetMapping("/{contactId}/messages")

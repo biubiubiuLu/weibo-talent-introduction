@@ -7328,8 +7328,10 @@ describe("08 final expert scope and independent pending mail badge", () => {
             filterCounts: { user1FullExpertCount: 2, pendingReviewDraftCount: 5 } } });
         click(ctx.host.querySelector('[data-action="mc-more-filters"]')); await flush();
         const fields = ctx.host.querySelector("#mailboxFilterFields");
-        assert.equal(fields.children.length, 8);
+        assert.equal(fields.children.length, 10);
         assert.equal(fields.children[0].querySelector("select").getAttribute("id"), "mailboxFilterExpertScope");
+        assert.equal(fields.children[1].querySelector("select").getAttribute("id"), "mailboxFilterMeeting");
+        assert.equal(fields.children[2].querySelector("select").getAttribute("id"), "mailboxFilterSort");
         assert.equal(ctx.host.querySelectorAll("#mailboxSearchBtn").length, 1);
         const scope = popoverField(ctx, "mailboxFilterExpertScope");
         assert.deepEqual(scope.querySelectorAll("option").map(option => option.textContent), ["全部专家", "user1可写（2位）", "待审核（5条）"]);
@@ -7944,6 +7946,77 @@ describe("单行四核心 Tab + 更多下拉 + 待追进 Tab", () => {
         assert.strictEqual(moreBtn.getAttribute("data-has-active"), "false", "切回外层主 Tab 恢复非高亮");
         assert.strictEqual(moreBtn.querySelector('[data-role="more-chips-label"]').textContent, "更多");
         assert.strictEqual(moreCount.hidden, true);
+        ctx.api.unmount();
+    });
+});
+
+describe("meeting schedule filter, sort order, and outbound/tag guard", () => {
+    it("auto-links HAS_MEETING to MEETING_TIME_DESC, sends sortBy ASC/DESC, counts and resets cleanly", async () => {
+        const ctx = await bootChat({ conversations: { items: [expertA()], total: 1 } });
+        click(ctx.host.querySelector('[data-action="mc-more-filters"]')); await flush();
+
+        const meeting = popoverField(ctx, "mailboxFilterMeeting");
+        const sort = popoverField(ctx, "mailboxFilterSort");
+        assert.equal(meeting.value, "ALL");
+        assert.equal(sort.value, "DEFAULT");
+
+        meeting.value = "HAS_MEETING";
+        meeting.dispatchEvent(new MiniEvent("change", { bubbles: true }));
+        assert.equal(sort.value, "MEETING_TIME_DESC", "选择有会议排期默认联动为会议时间降序");
+
+        click(docById(ctx, "mailboxSearchBtn")); await flush();
+        let query = queryOf(lastConversationsRequest(ctx).url);
+        assert.equal(query.get("meetingFilter"), "HAS_MEETING");
+        assert.equal(query.get("sortBy"), "MEETING_TIME_DESC");
+        const summary = ctx.host.querySelector(".mc-filter-summary");
+        assert.equal(summary.hidden, false);
+        assert.match(summary.textContent, /2 项筛选已生效/);
+
+        click(ctx.host.querySelector('[data-action="mc-more-filters"]')); await flush();
+        popoverField(ctx, "mailboxFilterSort").value = "MEETING_TIME_ASC";
+        click(docById(ctx, "mailboxSearchBtn")); await flush();
+        query = queryOf(lastConversationsRequest(ctx).url);
+        assert.equal(query.get("meetingFilter"), "HAS_MEETING");
+        assert.equal(query.get("sortBy"), "MEETING_TIME_ASC");
+
+        click(ctx.host.querySelector('[data-action="mc-more-filters"]')); await flush();
+        popoverField(ctx, "mailboxFilterMeeting").value = "NO_MEETING";
+        popoverField(ctx, "mailboxFilterMeeting").dispatchEvent(new MiniEvent("change", { bubbles: true }));
+        assert.equal(popoverField(ctx, "mailboxFilterSort").value, "DEFAULT", "选择无会议排期自动恢复默认排序");
+
+        click(ctx.host.querySelector('[data-action="mc-reset-filters"]')); await flush();
+        query = queryOf(lastConversationsRequest(ctx).url);
+        assert.equal(query.get("meetingFilter"), null);
+        assert.equal(query.get("sortBy"), null);
+        assert.equal(popoverField(ctx, "mailboxFilterMeeting").value, "ALL");
+        assert.equal(popoverField(ctx, "mailboxFilterSort").value, "DEFAULT");
+        ctx.api.unmount();
+    });
+
+    it("disables and clears tag select when direction is OUTBOUND", async () => {
+        const ctx = await bootChat({
+            conversations: { items: [expertA()], total: 1 },
+            tagOptions: [{ label: "会议邀约" }]
+        });
+        click(ctx.host.querySelector('[data-action="mc-more-filters"]')); await flush();
+
+        const direction = popoverField(ctx, "mailboxFilterDirection");
+        const tag = popoverField(ctx, "mailboxFilterTag");
+        tag.value = "会议邀约";
+        direction.value = "OUTBOUND";
+        direction.dispatchEvent(new MiniEvent("change", { bubbles: true }));
+        assert.equal(tag.disabled, true);
+        assert.equal(tag.value, "");
+
+        click(docById(ctx, "mailboxSearchBtn")); await flush();
+        const query = queryOf(lastConversationsRequest(ctx).url);
+        assert.equal(query.get("direction"), "OUTBOUND");
+        assert.equal(query.get("label"), null);
+
+        click(ctx.host.querySelector('[data-action="mc-more-filters"]')); await flush();
+        direction.value = "INBOUND";
+        direction.dispatchEvent(new MiniEvent("change", { bubbles: true }));
+        assert.equal(tag.disabled, false);
         ctx.api.unmount();
     });
 });
