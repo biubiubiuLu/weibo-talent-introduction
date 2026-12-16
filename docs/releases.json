@@ -4598,5 +4598,26 @@
     "release_id": "76f54ff8",
     "timestamp": "20261215-012414",
     "operator": "multi-ai-kit"
+  },
+  {
+    "environment": "production",
+    "action": "publish",
+    "source_revision": "7ba2ab4ab1cfdab717af3aaa54343ee3c05d6e5b",
+    "resolved_commit_sha": "7ba2ab4ab1cfdab717af3aaa54343ee3c05d6e5b",
+    "status": "passed",
+    "operation_id": "9c5983e2-638c-4571-a1cd-e227246ae790",
+    "artifact": {
+      "repo_relative_path": "target/weibo-talent-introduction-1.0.0-SNAPSHOT.war",
+      "build_worktree_path": "/private/tmp/oacp-501/c7596981/run-J6IBWH/multi-ai-kit-publish-weibo-talent-introduction-7ba2ab4ab1cf-ama1xy1_/target/weibo-talent-introduction-1.0.0-SNAPSHOT.war",
+      "build_worktree_ephemeral": true,
+      "size": 96202082,
+      "sha256": "4dcc6a0fedc7ea10c5c31c414415eb385a7a95e227181951df63af67164ebffd",
+      "remote_upload_path": "/opt/apache-tomcat-9.0.71/deploy/incoming/talent.war.release_20261215-095529_7ba2ab4ab1cf.upload",
+      "remote_deployed_path": "/opt/apache-tomcat-9.0.71/webapps/talent.war",
+      "remote_backup_path": "/opt/apache-tomcat-9.0.71/deploy/backups/talent.war.release_20261215-095529_7ba2ab4ab1cf.bak"
+    },
+    "release_id": "d1032efe",
+    "timestamp": "20261215-101523",
+    "operator": "multi-ai-kit"
   }
 ]
