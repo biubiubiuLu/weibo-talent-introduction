@@ -3679,6 +3679,18 @@ describe("app.js 宿主守卫：任务钻取/脚本缺失保持旧分支 (I-7)",
         await sandbox.loadMailbox();
         assert.strictEqual(calls.chatMounts, mountsBefore + 1, "已挂载仍 mount（静默刷新）");
         assert.strictEqual(calls.lastOptions.filters, undefined, "已挂载不再重放筛选快照");
+        assert.strictEqual(calls.lastOptions.focus, undefined, "无外部 focus 时不传 focus");
+
+        // 第三次 loadMailbox（已挂载 + 跨页跳入指定专家）：必须透传 focus 且消费后清空
+        sandbox.clearMailboxExpertFocus = () => {
+            sandbox.state.mailbox.focusExpertContactId = null;
+            sandbox.state.mailbox.focusExpertEmail = null;
+        };
+        sandbox.state.mailbox.focusExpertContactId = 303;
+        sandbox.state.mailbox.focusExpertEmail = "antonio@unina.it";
+        await sandbox.loadMailbox();
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(calls.lastOptions.focus)), { contactId: 303, email: "antonio@unina.it" }, "已挂载时跨页 focus 必须透传给 MailboxChat.mount");
+        assert.strictEqual(sandbox.state.mailbox.focusExpertContactId, null, "focus 透传后清空避免后续刷新重复跳转");
     });
 
     it("任务钻取（taskExecutionId）→ 卸载聊天并保持旧平铺列表端点与参数", async () => {

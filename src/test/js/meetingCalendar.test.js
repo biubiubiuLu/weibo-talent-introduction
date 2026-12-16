@@ -613,3 +613,95 @@ describe("mobile-core-03 amendment: real meeting links", () => {
         assert.match(summary.textContent, /来源邮件 #42/);
     });
 });
+
+describe("会议日历信息补全、筛选与跨页跳转", () => {
+    function createEnrichedSandbox() {
+        const harness = createSandbox();
+        const { sandbox } = harness;
+        const navCalls = { mailbox: [], expert: [] };
+        Object.assign(sandbox, {
+            operatorStatusLabels: { INVITED: "已邀约", MATERIALS_RECEIVED: "已收材料", COMPLETED: "已完成" },
+            openExpertMailbox: (id, email) => navCalls.mailbox.push({ id, email }),
+            openContactInList: (id) => navCalls.expert.push(id),
+            closeMeetingCalendarDialog: () => { vm.runInContext("meetingCalendarState.dialog.open = false;", sandbox); }
+        });
+        [
+            "meetingCalendarEventPhase",
+            "meetingCalendarPhaseLabel",
+            "meetingCalendarDurationText",
+            "meetingCalendarCountryText",
+            "meetingCalendarStageText",
+            "meetingCalendarSourceText",
+            "meetingCalendarLocalParts",
+            "meetingCalendarExpertLocalRange",
+            "meetingCalendarMissingLinkCount",
+            "meetingCalendarMatchesPhaseFilter",
+            "meetingCalendarMatchesQuery",
+            "meetingCalendarFilteredEvents",
+            "meetingCalendarJumpMailbox",
+            "meetingCalendarJumpExpert"
+        ].forEach((name) => vm.runInContext(extractFn(name), sandbox));
+        return { sandbox, navCalls };
+    }
+
+    it("状态分期、时长、缺链接统计与专家当地时间仅在配置 locationZoneId 时计算", () => {
+        const { sandbox } = createEnrichedSandbox();
+        const res = vm.runInContext(`(() => {
+            const now = new Date('2026-12-16T07:42:00Z'); // 北京 15:42
+            const events = [
+                { id: 1, startUtc: '2026-12-14T09:00:00Z', endUtc: '2026-12-14T09:30:00Z', status: 'ACTIVE', meetingLink: null },
+                { id: 2, startUtc: '2026-12-16T08:00:00Z', endUtc: '2026-12-16T08:30:00Z', status: 'ACTIVE', meetingLink: 'https://zoom.us/j/1', locationCountryLabel: '意大利', locationZoneId: 'Europe/Rome', locationZoneLabel: '罗马' },
+                { id: 3, startUtc: '2026-12-17T08:00:00Z', endUtc: '2026-12-17T09:30:00Z', status: 'ACTIVE', meetingLink: '', expertCountry: 'HU' },
+                { id: 4, startUtc: '2026-12-18T08:00:00Z', endUtc: '2026-12-18T08:30:00Z', status: 'CANCELLED', meetingLink: '' }
+            ];
+            return {
+                phases: events.map((e) => meetingCalendarEventPhase(e, now)),
+                durations: events.map((e) => meetingCalendarDurationText(e)),
+                missingLinks: meetingCalendarMissingLinkCount(events, now),
+                romeLocal: meetingCalendarExpertLocalRange(events[1]),
+                unconfiguredLocal: meetingCalendarExpertLocalRange(events[2])
+            };
+        })()`, sandbox);
+        const parsed = JSON.parse(JSON.stringify(res));
+        assert.deepStrictEqual(parsed.phases, ["PAST", "TODAY", "UPCOMING", "CANCELLED"]);
+        assert.deepStrictEqual(parsed.durations, ["30分钟", "30分钟", "1小时30分", "30分钟"]);
+        assert.strictEqual(parsed.missingLinks, 1, "只统计未取消且待召开/今日/进行中且缺链接的会议");
+        assert.strictEqual(parsed.romeLocal, "当地 09:00–09:30（意大利 · 罗马）");
+        assert.strictEqual(parsed.unconfiguredLocal, "", "未配置时区不得猜测当地时间");
+    });
+
+    it("关键字、时间阶段与日期格筛选协同生效", () => {
+        const { sandbox } = createEnrichedSandbox();
+        const ids = vm.runInContext(`(() => {
+            const now = new Date('2026-12-16T07:42:00Z');
+            const events = [
+                { id: 1, expertName: 'Andrea', expertEmail: 'a@uni.it', locationCountryLabel: '意大利', startUtc: '2026-12-04T13:00:00Z', endUtc: '2026-12-04T13:30:00Z', status: 'ACTIVE' },
+                { id: 2, expertName: 'Antonio', expertEmail: 'b@unina.it', locationCountryLabel: '意大利', startUtc: '2026-12-16T08:00:00Z', endUtc: '2026-12-16T08:30:00Z', status: 'ACTIVE', note: '高分子' },
+                { id: 3, expertName: 'Roland', expertEmail: 'r@bme.hu', locationCountryLabel: '匈牙利', startUtc: '2026-12-17T08:00:00Z', endUtc: '2026-12-17T08:30:00Z', status: 'ACTIVE' }
+            ];
+            meetingCalendarState.query = '意大利';
+            meetingCalendarState.timeFilter = 'UPCOMING';
+            const byQueryAndPhase = meetingCalendarFilteredEvents(events, { now, applySelectedDate: false }).map((e) => e.id);
+            meetingCalendarState.query = '';
+            meetingCalendarState.timeFilter = 'ALL';
+            meetingCalendarState.selectedDate = '2026-12-17';
+            const byDate = meetingCalendarFilteredEvents(events, { now, applySelectedDate: true }).map((e) => e.id);
+            return { byQueryAndPhase, byDate };
+        })()`, sandbox);
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(ids)), {
+            byQueryAndPhase: [2],
+            byDate: [3]
+        });
+    });
+
+    it("跨页跳转先关闭排期弹窗，再跳转到收发件箱或专家列表", () => {
+        const { sandbox, navCalls } = createEnrichedSandbox();
+        vm.runInContext("meetingCalendarState.dialog.open = true; meetingCalendarJumpMailbox(303, 'a@unina.it');", sandbox);
+        assert.strictEqual(vm.runInContext("meetingCalendarState.dialog.open", sandbox), false);
+        assert.deepStrictEqual(navCalls.mailbox, [{ id: 303, email: "a@unina.it" }]);
+
+        vm.runInContext("meetingCalendarState.dialog.open = true; meetingCalendarJumpExpert(303);", sandbox);
+        assert.strictEqual(vm.runInContext("meetingCalendarState.dialog.open", sandbox), false);
+        assert.deepStrictEqual(navCalls.expert, [303]);
+    });
+});

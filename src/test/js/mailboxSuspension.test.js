@@ -1422,21 +1422,48 @@ describe("02 · I-4 取消/结束挂起后的归类", () => {
         return ctx;
     }
 
-    it("回包 count>0 → 待处理；0+PROVIDED → 已提供；0+跟进中 → 跟进中；0+NONE → 已回复", async () => {
+    it("取消挂起/待答复：保持当前 Tab 与分页，仅通过提示告知最新归类", async () => {
         const cases = [
-            { state: { suspensionPendingCount: 1, followed: false }, expect: "pending" },
-            { state: { suspensionPendingCount: 0, progressStatus: "PROVIDED", followed: false }, expect: "provided" },
-            { state: { suspensionPendingCount: 0, followed: true }, expect: "followed" },
-            { state: { suspensionPendingCount: 0, followed: false }, expect: "replied" }
+            { state: { suspensionPendingCount: 1, followed: false }, msg: /回到「待处理」/ },
+            { state: { suspensionPendingCount: 0, progressStatus: "PROVIDED", followed: false }, msg: /可在「已提供」查看/ },
+            { state: { suspensionPendingCount: 0, followed: true }, msg: /可在「跟进中」查看/ },
+            { state: { suspensionPendingCount: 0, followed: false }, msg: /已结束挂起/ }
         ];
         for (const c of cases) {
             const ctx = await bootSuspended(c.state);
+            click(chipButton(ctx, "awaitingReply"));
+            await flush();
+            assert.strictEqual(chipButton(ctx, "awaitingReply").getAttribute("aria-pressed"), "true");
             click(ctx.host.querySelector('.mc-person[data-contact-id="1"] [data-action="mc-suspension"]'));
             await flush();
             const del = ctx.calls.api.find((e) => e.method === "DELETE" && /\/suspension$/.test(e.url));
             assert.ok(del, "取消挂起直接 DELETE");
-            assert.strictEqual(chipButton(ctx, c.expect).getAttribute("aria-pressed"), "true", `归类 ${c.expect}`);
+            assert.strictEqual(chipButton(ctx, "awaitingReply").getAttribute("aria-pressed"), "true", "必须停留在原 Tab 不跳转");
+            assert.ok(ctx.calls.status.some((e) => c.msg.test(e.message)), `提示匹配 ${c.msg}`);
         }
+    });
+
+    it("在第二页取消待答复：保持原 Tab 与第 2 页分页（未空页时不重置回第 1 页）", async () => {
+        const itemsPage = [suspendExpert(1, { suspended: false, awaitingReply: true, holdType: "AWAITING_REPLY", suspensionPendingCount: 1 })];
+        const ctx = await bootChat({
+            conversations: { items: itemsPage, total: 40 },
+            suspension: { contactId: 1, suspended: false, awaitingReply: true, holdType: "AWAITING_REPLY", suspendReason: null, suspensionPendingCount: 1, followed: false },
+            messages: suspendMessages([inboundMsg(90, 1, "MANUAL_REVIEW")]),
+            contact: { contact: { id: 1 } }
+        });
+        click(chipButton(ctx, "awaitingReply"));
+        await flush();
+        const nextBtn = ctx.host.querySelector('[data-action="mc-page-next"]');
+        assert.ok(nextBtn && !nextBtn.disabled, "应可翻至第 2 页");
+        click(nextBtn);
+        await flush();
+        const beforeCount = ctx.calls.api.length;
+        click(ctx.host.querySelector('.mc-person[data-contact-id="1"] [data-action="mc-awaiting-reply"]'));
+        await flush();
+        assert.strictEqual(chipButton(ctx, "awaitingReply").getAttribute("aria-pressed"), "true", "仍保持在待答复 Tab");
+        const refreshReq = ctx.calls.api.slice(beforeCount).find((e) => e.method === "GET" && e.url.includes("/api/mail/mailbox/conversations?"));
+        assert.ok(refreshReq, "取消待答复后触发列表刷新");
+        assert.strictEqual(queryOf(refreshReq.url).get("page"), "1", "刷新请求必须保持在第 2 页（page=1）");
     });
 
     it("DELETE 失败：不移走卡片并原位报错", async () => {
@@ -1451,11 +1478,13 @@ describe("02 · I-4 取消/结束挂起后的归类", () => {
         assert.ok(ctx.host.querySelector('.mc-person[data-contact-id="1"]'), "卡片未移走");
     });
 
-    it("已提供结束挂起：提示「已结束挂起，可在「已提供」查看」", async () => {
+    it("已提供结束挂起：提示「已结束挂起，可在「已提供」查看」且保持原 Tab", async () => {
         const ctx = await bootSuspended({ suspensionPendingCount: 0, progressStatus: "PROVIDED", followed: false });
+        click(chipButton(ctx, "suspended"));
+        await flush();
         click(ctx.host.querySelector('.mc-person[data-contact-id="1"] [data-action="mc-suspension"]'));
         await flush();
-        assert.strictEqual(chipButton(ctx, "provided").getAttribute("aria-pressed"), "true");
+        assert.strictEqual(chipButton(ctx, "suspended").getAttribute("aria-pressed"), "true");
         assert.ok(ctx.calls.status.some((e) => /已结束挂起，可在「已提供」查看/.test(e.message)), "提示按真实状态");
     });
 });
@@ -1688,15 +1717,18 @@ describe("02 · I-3 完成提示行", () => {
         assert.ok(!line.querySelector('[data-action="mc-suspension-keep"]'));
     });
 
-    it("结束挂起：恰 1 次 DELETE 后按回包归类", async () => {
+    it("结束挂起：恰 1 次 DELETE 后保持原 Tab 并按回包提示归类", async () => {
         const ctx = await bootCompletion({ suspensionPendingCount: 0, followed: true });
+        click(chipButton(ctx, "suspended"));
+        await flush();
         click(ctx.host.querySelector('.mc-person[data-contact-id="1"] .mc-person-main'));
         await flush();
         click(ctx.host.querySelector('[data-action="mc-suspension-end"]'));
         await flush();
         const dels = ctx.calls.api.filter((e) => e.method === "DELETE" && /\/suspension$/.test(e.url));
         assert.strictEqual(dels.length, 1);
-        assert.strictEqual(chipButton(ctx, "followed").getAttribute("aria-pressed"), "true");
+        assert.strictEqual(chipButton(ctx, "suspended").getAttribute("aria-pressed"), "true", "结束挂起后停留在原 Tab");
+        assert.ok(ctx.calls.status.some((e) => /已结束挂起，可在「跟进中」查看/.test(e.message)));
     });
 });
 

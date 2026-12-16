@@ -3698,8 +3698,7 @@
             if (refreshBadge) refreshBadge();
         }
 
-        // 02（I-4）：挂起/待答复结束按回包 progressStatus 归类：pending>0→待处理；否则
-        // PROVIDED→已提供、FOLLOWING→跟进中、NONE→已回复（沿原服务端资格）。
+        // 挂起/待答复结束：提示按回包 progressStatus 告知归类，但列表保持当前 Tab 与当前分页（空页时自动回退末页）。
         function afterSuspensionRemoved(id, data, previousHoldType) {
             const state = (data && typeof data === "object") ? data : {};
             const count = Number(state.suspensionPendingCount) || 0;
@@ -3717,17 +3716,7 @@
             );
             returnToMobileList();
             clearSuspensionActionError();
-            const nextChip = count > 0
-                ? CHIP_PENDING
-                : (progress === PROGRESS_PROVIDED
-                    ? CHIP_PROVIDED
-                    : (progress === PROGRESS_FOLLOWING ? CHIP_FOLLOWED : CHIP_REPLIED));
-            instance.chip = nextChip;
-            instance.chipUserTouched = true;
             freezeDefaultProbe();
-            instance.list.page = 0;
-            syncChipButtons();
-            syncSearchChrome();
             instance.completion.anchorKey = null;
             instance.completion.kept = false;
             instance.completion.busy = false;
@@ -3741,9 +3730,10 @@
                 instance.suspension.progressStatus = progress;
                 instance.suspension.followed = progressFollowed(progress);
                 instance.suspension.loaded = true;
+                renderSuspensionDetail();
             }
             renderList();
-            loadList();
+            refreshListWithFallback();
         }
 
         // 02（T2.2）：点击挂起/待答复先 GET 该 contact 状态；未处于目标状态则插入行内原因表单。
@@ -12136,6 +12126,15 @@
                 instance.options.focus = { contactId: next.focus.contactId, email: next.focus.email || "" };
                 instance.focusHandledContactId = null;
                 instance.focusMissedContactId = null;
+                freezeDefaultProbe();
+                if (instance.chip === CHIP_DRAFTS || isUnmatchedChip()) {
+                    if (isUnmatchedChip()) leaveUnmatchedMode();
+                    instance.chip = CHIP_ALL;
+                    instance.chipUserTouched = true;
+                    instance.list.page = 0;
+                    syncChipButtons();
+                    syncSearchChrome();
+                }
                 setMobilePane("detail");
                 instance.focusPaneEpoch = instance.paneEpoch;
             }

@@ -18,7 +18,12 @@ class MeetingCalendarEventRepository(
     data class EventRow(
         val event: MeetingCalendarEvent,
         val expertName: String?,
-        val expertEmail: String
+        val expertEmail: String,
+        val expertCountry: String? = null,
+        val operatorStatus: String? = null,
+        val senderAccountCode: String? = null,
+        val locationCountryCode: String? = null,
+        val locationZoneId: String? = null
     )
 
     private val eventMapper = RowMapper { rs: ResultSet, _: Int ->
@@ -37,7 +42,12 @@ class MeetingCalendarEventRepository(
                 updatedAt = rs.getUtcInstant("updated_at")
             ),
             expertName = rs.getString("expert_name"),
-            expertEmail = rs.getString("expert_email")
+            expertEmail = rs.getString("expert_email"),
+            expertCountry = rs.getString("expert_country"),
+            operatorStatus = rs.getString("operator_status"),
+            senderAccountCode = rs.getString("sender_account_code"),
+            locationCountryCode = rs.getString("location_country_code"),
+            locationZoneId = rs.getString("location_zone_id")
         )
     }
 
@@ -179,9 +189,15 @@ class MeetingCalendarEventRepository(
             SELECT e.id, e.expert_contact_id, e.source_mail_record_id,
                    e.starts_at_utc, e.ends_at_utc, e.meeting_link, e.note,
                    e.cancel_reason, e.status, e.created_at, e.updated_at,
-                   c.expert_name, c.expert_email
+                   c.expert_name, c.expert_email, c.country AS expert_country,
+                   c.operator_status,
+                   COALESCE(m.sender_account_code, c.bound_sender_account_code) AS sender_account_code,
+                   l.country_code AS location_country_code,
+                   l.zone_id AS location_zone_id
               FROM meeting_calendar_event e
               JOIN expert_contact c ON c.id = e.expert_contact_id
+              LEFT JOIN mail_record m ON m.id = e.source_mail_record_id
+              LEFT JOIN expert_contact_location l ON l.expert_contact_id = e.expert_contact_id
         """
 
         private const val INSERT_SQL = """

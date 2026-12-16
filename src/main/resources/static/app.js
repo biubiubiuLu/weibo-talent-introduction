@@ -9757,6 +9757,14 @@ async function loadContacts() {
             return new Date(b.updatedAt) - new Date(a.updatedAt);
         });
     }
+    if (state.pinnedContactEntry && Number(state.pinnedContactEntry.contactId) === Number(state.selectedContactId)) {
+        const pinned = state.pinnedContactEntry;
+        const alreadyListed = contacts.some(item =>
+            (pinned.contactId != null && Number(item.contactId) === Number(pinned.contactId))
+            || (pinned.orcidId && item.orcidId === pinned.orcidId)
+        );
+        if (!alreadyListed) contacts.unshift(pinned);
+    }
     state.contacts = contacts;
     state.contactsTotalHits = totalHits;
 
@@ -9766,6 +9774,9 @@ async function loadContacts() {
     loadOperatorStatusSyncTooltip();
 
     renderContactListItems();
+    if (state.pinnedContactEntry && Number(state.pinnedContactEntry.contactId) === Number(state.selectedContactId) && !isMobileCoreViewport()) {
+        document.querySelector("#contactList .list-item.active")?.scrollIntoView({ block: "nearest" });
+    }
 }
 
 function renderContactListItems() {
@@ -9820,8 +9831,10 @@ function renderContactListItems() {
             contact.orcidId ? `ORCID: ${contact.orcidId}` : "",
             contact.keyword || ""
         ].filter(Boolean).join("\n");
+        const isActiveExpert = (state.selectedExpertOrcid && state.selectedExpertOrcid === contact.orcidId)
+            || (!contact.orcidId && state.selectedContactId != null && contact.contactId != null && Number(state.selectedContactId) === Number(contact.contactId));
         return `
-        <div class="list-item expert-list-item ${needsAttentionClass} ${state.selectedExpertOrcid === contact.orcidId ? "active" : ""}" data-action="select-expert" data-orcid="${escapeHtml(contact.orcidId)}" data-contact-id="${contact.contactId || ""}" data-email="${escapeHtml(contact.email || "")}" ${hoverInfo ? `title="${escapeHtml(hoverInfo)}"` : ""}>
+        <div class="list-item expert-list-item ${needsAttentionClass} ${isActiveExpert ? "active" : ""}" data-action="select-expert" data-orcid="${escapeHtml(contact.orcidId)}" data-contact-id="${contact.contactId || ""}" data-email="${escapeHtml(contact.email || "")}" ${hoverInfo ? `title="${escapeHtml(hoverInfo)}"` : ""}>
             <label class="expert-checkbox" onclick="event.stopPropagation()">
                 <input type="checkbox" class="expert-select-cb" data-orcid="${escapeHtml(contact.orcidId || "")}" data-contact-id="${contact.contactId || ""}" ${!contact.orcidId ? 'disabled' : ''}>
             </label>
@@ -15108,24 +15121,32 @@ async function openContactInList(contactId) {
     if (!isCurrentContactDetailPresentation(generation)) return;
     const contact = await loadContactDetail(contactId, generation);
     if (!contact || !isCurrentContactDetailPresentation(generation)) return;
+    state.selectedContactId = contact.id;
     state.selectedExpertOrcid = contact?.orcidId || null;
-    if (contact && !state.contacts.some(item => item.orcidId === contact.orcidId)) {
-        state.contacts.unshift({
-            orcidId: contact.orcidId,
-            email: contact.expertEmail,
-            displayName: contact.expertName,
-            indexLevel: contact.currentIndexLevel,
-            indexLevelName: indexLevelLabels[contact.currentIndexLevel] || contact.currentIndexLevel,
-            contactId: contact.id,
-            contactStatus: contact.currentStatus,
-            operatorStatus: contact.operatorStatus,
-            needsManualAttention: contact.needsManualAttention,
-            country: "",
-            employment: "",
-            keyword: "",
-            tags: contact.tags || [],
-            updatedAt: contact.updatedAt || null
-        });
+    const pinnedEntry = {
+        orcidId: contact.orcidId,
+        email: contact.expertEmail,
+        displayName: contact.expertName,
+        indexLevel: contact.currentIndexLevel,
+        indexLevelName: indexLevelLabels[contact.currentIndexLevel] || contact.currentIndexLevel,
+        contactId: contact.id,
+        contactStatus: contact.currentStatus,
+        operatorStatus: contact.operatorStatus,
+        needsManualAttention: contact.needsManualAttention,
+        country: contact.country || "",
+        boundSenderAccountCode: contact.boundSenderAccountCode || "",
+        employment: "",
+        keyword: "",
+        tags: contact.tags || [],
+        updatedAt: contact.updatedAt || null
+    };
+    state.pinnedContactEntry = pinnedEntry;
+    const alreadyInList = state.contacts.some(item =>
+        (contact.id != null && Number(item.contactId) === Number(contact.id))
+        || (contact.orcidId && item.orcidId === contact.orcidId)
+    );
+    if (!alreadyInList) {
+        state.contacts.unshift(pinnedEntry);
     }
     renderContactListItems();
     if (!isMobileCoreViewport()) {
@@ -22200,10 +22221,18 @@ function refreshMailboxChatList() {
     const list = $("#mailboxList");
     if (!list || !mailboxChatAvailable()) return Promise.resolve();
     // 已挂载时不再重放快照（快照含用户在 popover 中的未应用草稿值；
-    // 由组件内部维护已生效筛选，宿主只触发静默列表刷新）。
+    // 由组件内部维护已生效筛选，宿主只触发静默列表刷新，但显式跨页 focus 必须透传）。
     if (state.mailbox.chatMounted) {
+        const updateOptions = {};
+        if (state.mailbox.focusExpertContactId != null) {
+            updateOptions.focus = {
+                contactId: state.mailbox.focusExpertContactId,
+                email: state.mailbox.focusExpertEmail || ""
+            };
+        }
         try {
-            MailboxChat.mount(list, {});
+            MailboxChat.mount(list, updateOptions);
+            if (updateOptions.focus && typeof clearMailboxExpertFocus === "function") clearMailboxExpertFocus();
             return Promise.resolve();
         } catch (e) {
             showStatus(e.message || "聊天视图刷新失败", "error");
@@ -22223,6 +22252,7 @@ function refreshMailboxChatList() {
     try {
         MailboxChat.mount(list, mountOptions);
         state.mailbox.chatMounted = true;
+        if (mountOptions.focus && typeof clearMailboxExpertFocus === "function") clearMailboxExpertFocus();
         return Promise.resolve();
     } catch (e) {
         showStatus(e.message || "聊天视图加载失败", "error");
@@ -27200,6 +27230,11 @@ const meetingCalendarState = {
     viewMode: "month",      // effective "month" | "list"
     viewPreference: null,   // explicit in-memory choice; null follows the viewport
     showCancelled: false,
+    query: "",              // 关键字筛选（姓名 / 邮箱 / 国家 / 备注 / 发件账号）
+    timeFilter: "ALL",      // "ALL" | "UPCOMING" | "TODAY" | "PAST"
+    selectedDate: null,     // "YYYY-MM-DD"：点击日期格筛选当日，null 表示整月
+    agendaSort: "smart",    // "smart"（待召开优先，已结束可折叠）| "chrono"（按时间正序）
+    pastExpanded: false,    // smart 模式下是否展开已结束/已取消分组
     events: [],
     loading: false,
     error: "",
@@ -27212,6 +27247,7 @@ const meetingCalendarState = {
         contactId: null,
         event: null,
         expertLabel: "",
+        defaultDateKey: "",
         pickEvents: [],
         pickMode: "",
         returnFocus: null,
@@ -27340,12 +27376,14 @@ function meetingCalendarShiftMonth(delta) {
     const anchor = meetingCalendarMonthAnchor();
     const shifted = new Date(Date.UTC(anchor.year, anchor.month - 1 + Number(delta || 0), 1));
     meetingCalendarState.month = { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1 };
+    meetingCalendarState.selectedDate = null;
     return meetingCalendarState.month;
 }
 
 function meetingCalendarResetToToday() {
     const today = meetingCalendarBeijingParts(new Date());
     meetingCalendarState.month = { year: Number(today.year), month: Number(today.month) };
+    meetingCalendarState.selectedDate = null;
     return meetingCalendarState.month;
 }
 
@@ -27445,6 +27483,7 @@ const MEETING_CALENDAR_CHROME_HTML =
     + '<div class="calendar-metric"><span class="calendar-overview-icon" aria-hidden="true">▦</span><div>本月会议<strong><span data-role="month-count">—</span><small>场</small></strong></div></div>'
     + '<div class="calendar-metric"><i class="calendar-dot" aria-hidden="true"></i><div>待召开<strong><span data-role="upcoming-count">—</span><small>场</small></strong></div></div>'
     + '<div class="calendar-metric"><i class="calendar-dot green" aria-hidden="true"></i><div>今日会议<strong><span data-role="today-count">—</span><small>场</small></strong></div></div>'
+    + '<div class="calendar-metric calendar-metric-warn"><i class="calendar-dot amber" aria-hidden="true"></i><div>缺会议链接<strong><span data-role="missing-link-count">—</span><small>场</small></strong></div></div>'
     + '<p>支持邮件邀请与手动新增排期<br><span>时间统一显示为北京时间（UTC+08:00）</span></p></div>'
     + '<div class="calendar-layout"><section class="calendar-panel" aria-label="会议排期">'
     + '<div class="calendar-toolbar"><div class="calendar-month-controls"><h2 data-role="calendar-month"></h2>'
@@ -27456,12 +27495,30 @@ const MEETING_CALENDAR_CHROME_HTML =
     + '<button class="button" data-calendar-action="month" aria-pressed="true">月视图</button>'
     + '<button class="button" data-calendar-action="list" aria-pressed="false">排期列表</button></div>'
     + '</div></div>'
-    + '<div class="calendar-filter-bar"><p class="calendar-note" data-role="calendar-status" role="status"></p>'
+    + '<div class="calendar-filter-bar"><div class="calendar-filter-main">'
+    + '<input class="calendar-search-input" type="search" data-role="calendar-search" placeholder="搜专家姓名 / 邮箱 / 国家 / 备注" aria-label="搜索排期">'
+    + '<div class="calendar-phase-pills" data-role="phase-filters" role="group" aria-label="按时间筛选">'
+    + '<button class="calendar-pill" type="button" data-calendar-action="filter-phase" data-phase="ALL" aria-pressed="true">全部</button>'
+    + '<button class="calendar-pill" type="button" data-calendar-action="filter-phase" data-phase="UPCOMING" aria-pressed="false">待召开</button>'
+    + '<button class="calendar-pill" type="button" data-calendar-action="filter-phase" data-phase="TODAY" aria-pressed="false">今日</button>'
+    + '<button class="calendar-pill" type="button" data-calendar-action="filter-phase" data-phase="PAST" aria-pressed="false">已结束</button>'
+    + '</div><p class="calendar-note" data-role="calendar-status" role="status"></p></div>'
     + '<label class="checkbox-row"><input type="checkbox" data-role="show-cancelled">显示已取消排期</label></div>'
     + '<div class="calendar-scroll"><div class="calendar-grid" data-role="calendar-grid"></div></div>'
     + '<div class="calendar-list" data-role="calendar-list" hidden></div>'
-    + '<div class="calendar-footer"><span><i class="calendar-dot" aria-hidden="true"></i>已有排期</span><span>点击会议查看详情或修改日期</span></div></section>'
-    + '<aside class="calendar-agenda"><h2>本月会议安排</h2><div data-role="calendar-agenda"></div>'
+    + '<div class="calendar-footer"><div class="calendar-legend">'
+    + '<span><i class="calendar-dot green" aria-hidden="true"></i>今日会议</span>'
+    + '<span><i class="calendar-dot" aria-hidden="true"></i>待召开</span>'
+    + '<span><i class="calendar-dot muted" aria-hidden="true"></i>已结束</span>'
+    + '<span><i class="calendar-dot amber" aria-hidden="true"></i>待补链接</span>'
+    + '</div><span>点击日期格筛选当日 · 悬浮可点 + 快速新增</span></div></section>'
+    + '<aside class="calendar-agenda"><div class="calendar-agenda-head"><h2>本月会议安排</h2>'
+    + '<div class="calendar-agenda-sort" role="group" aria-label="安排排序">'
+    + '<button class="calendar-pill" type="button" data-calendar-action="agenda-sort" data-sort="smart" aria-pressed="true">待召开优先</button>'
+    + '<button class="calendar-pill" type="button" data-calendar-action="agenda-sort" data-sort="chrono" aria-pressed="false">按时间正序</button>'
+    + '</div></div>'
+    + '<div class="calendar-agenda-sub"><span data-role="agenda-summary"></span><span data-role="selected-date-chip"></span></div>'
+    + '<div data-role="calendar-agenda"></div>'
     + '<p class="calendar-agenda-note">排期与收发件箱同步</p></aside></div>';
 
 // 日期格骨架：格内先放日期号，再循环追加事件按钮骨架（S-2 数据循环只重复同一骨架）。
@@ -27482,6 +27539,9 @@ function meetingCalendarLinkLabel(link) {
         if (host === "zoom.us" || host.endsWith(".zoom.us") || host === "zoom.com" || host.endsWith(".zoom.com")) {
             return "Zoom 会议链接";
         }
+        if (host === "meeting.tencent.com" || host.endsWith(".meeting.tencent.com") || host === "voovmeeting.com" || host.endsWith(".voovmeeting.com")) {
+            return "腾讯会议链接";
+        }
     } catch (_) { /* A nonstandard address retains the generic label. */ }
     return "会议链接";
 }
@@ -27496,17 +27556,262 @@ function meetingCalendarSetHidden(el, hidden) {
     el.hidden = !!hidden;
 }
 
+function meetingCalendarEventPhase(event, now) {
+    if (meetingCalendarIsCancelled(event)) return "CANCELLED";
+    const startMs = Date.parse(event && event.startUtc);
+    const endMs = Date.parse(event && event.endUtc);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return "UPCOMING";
+    const instant = now || new Date();
+    const nowMs = instant.getTime();
+    if (endMs <= nowMs) return "PAST";
+    if (startMs <= nowMs && nowMs < endMs) return "ONGOING";
+    const todayKey = meetingCalendarBeijingParts(instant).dateKey;
+    const start = meetingCalendarBeijingParts(event.startUtc);
+    const end = meetingCalendarBeijingParts(new Date(endMs - 1));
+    if (start && end && start.dateKey <= todayKey && end.dateKey >= todayKey) return "TODAY";
+    return "UPCOMING";
+}
+
+function meetingCalendarPhaseLabel(phase, event, now) {
+    if (phase === "CANCELLED") return "已取消";
+    if (phase === "PAST") return "已结束";
+    if (phase === "ONGOING") return "进行中";
+    if (phase === "TODAY") {
+        const startMs = Date.parse(event && event.startUtc);
+        const nowMs = (now || new Date()).getTime();
+        const diffMin = Number.isFinite(startMs) ? Math.ceil((startMs - nowMs) / 60000) : 0;
+        if (diffMin > 0 && diffMin <= 90) return `今日 · ${diffMin}分钟后`;
+        return "今日待召开";
+    }
+    return "待召开";
+}
+
+function meetingCalendarDurationText(event) {
+    const startMs = Date.parse(event && event.startUtc);
+    const endMs = Date.parse(event && event.endUtc);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return "";
+    const mins = Math.round((endMs - startMs) / 60000);
+    if (mins < 60) return `${mins}分钟`;
+    const hours = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return rem ? `${hours}小时${rem}分` : `${hours}小时`;
+}
+
+function meetingCalendarCountryText(event) {
+    if (!event) return "";
+    if (event.locationCountryLabel) return String(event.locationCountryLabel);
+    const raw = String(event.expertCountry || event.locationCountryCode || "").trim();
+    if (!raw) return "";
+    if (/^[A-Za-z]{2}$/.test(raw) && typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function") {
+        try {
+            const label = new Intl.DisplayNames(["zh-CN"], { type: "region" }).of(raw.toUpperCase());
+            if (label) return label;
+        } catch (_) { /* Fallback to raw country code. */ }
+    }
+    return raw;
+}
+
+function meetingCalendarStageText(event) {
+    const code = event && event.operatorStatus ? String(event.operatorStatus).trim() : "";
+    if (!code) return "";
+    if (typeof operatorStatusLabels !== "undefined" && operatorStatusLabels && operatorStatusLabels[code]) {
+        return operatorStatusLabels[code];
+    }
+    return code;
+}
+
+function meetingCalendarSourceText(event) {
+    if (!event) return "";
+    return event.sourceMailRecordId != null ? "邮件邀请" : "手动排期";
+}
+
+function meetingCalendarLocalParts(value, zoneId) {
+    if (!value || !zoneId) return null;
+    const date = value instanceof Date ? value : new Date(String(value));
+    if (Number.isNaN(date.getTime())) return null;
+    try {
+        const fmt = new Intl.DateTimeFormat("zh-CN", {
+            timeZone: zoneId,
+            year: "numeric",
+            month: "numeric",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false
+        });
+        const parts = {};
+        fmt.formatToParts(date).forEach((part) => { parts[part.type] = part.value; });
+        if (!parts.year || !parts.month || !parts.day) return null;
+        return {
+            dateKey: `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`,
+            dateText: `${Number(parts.month)}月${Number(parts.day)}日`,
+            clock: `${parts.hour || "00"}:${parts.minute || "00"}`
+        };
+    } catch (_) {
+        return null;
+    }
+}
+
+function meetingCalendarExpertLocalRange(event) {
+    const zoneId = event && event.locationZoneId ? String(event.locationZoneId).trim() : "";
+    if (!zoneId) return "";
+    const start = meetingCalendarLocalParts(event.startUtc, zoneId);
+    if (!start) return "";
+    const end = meetingCalendarLocalParts(event.endUtc, zoneId);
+    const place = [event.locationCountryLabel, event.locationZoneLabel].filter(Boolean).join(" · ");
+    const range = !end
+        ? `${start.dateText} ${start.clock}`
+        : (start.dateKey === end.dateKey
+            ? `${start.clock}–${end.clock}`
+            : `${start.dateText} ${start.clock} – ${end.dateText} ${end.clock}`);
+    const bjtStart = meetingCalendarBeijingParts(event.startUtc);
+    const prefix = (bjtStart && bjtStart.dateKey !== start.dateKey && end && start.dateKey === end.dateKey)
+        ? `当地 ${start.dateText} ${range}`
+        : `当地 ${range}`;
+    return place ? `${prefix}（${place}）` : prefix;
+}
+
+function meetingCalendarMissingLinkCount(events, now) {
+    return (events || []).filter((event) => {
+        const phase = meetingCalendarEventPhase(event, now);
+        return (phase === "TODAY" || phase === "ONGOING" || phase === "UPCOMING") && !meetingCalendarSafeLink(event && event.meetingLink);
+    }).length;
+}
+
+function meetingCalendarMatchesPhaseFilter(event, filter, now) {
+    const mode = String(filter || "ALL").toUpperCase();
+    if (mode === "ALL") return true;
+    const phase = meetingCalendarEventPhase(event, now);
+    if (mode === "UPCOMING") return phase === "TODAY" || phase === "ONGOING" || phase === "UPCOMING";
+    if (mode === "TODAY") return phase === "TODAY" || phase === "ONGOING";
+    if (mode === "PAST") return phase === "PAST";
+    return true;
+}
+
+function meetingCalendarMatchesQuery(event, query) {
+    const needle = String(query == null ? "" : query).trim().toLowerCase();
+    if (!needle) return true;
+    const haystack = [
+        event && event.expertName,
+        event && event.expertEmail,
+        event && event.expertCountry,
+        event && event.locationCountryLabel,
+        event && event.locationZoneLabel,
+        event && event.senderAccountCode,
+        event && event.note,
+        event && event.cancelReason,
+        meetingCalendarCountryText(event),
+        meetingCalendarStageText(event)
+    ].filter(Boolean).join(" ").toLowerCase();
+    return haystack.indexOf(needle) !== -1;
+}
+
+function meetingCalendarFilteredEvents(events, options) {
+    const opts = options || {};
+    const now = opts.now || new Date();
+    const query = opts.query !== undefined ? opts.query : meetingCalendarState.query;
+    const timeFilter = opts.timeFilter !== undefined ? opts.timeFilter : meetingCalendarState.timeFilter;
+    const selectedDate = opts.applySelectedDate ? meetingCalendarState.selectedDate : null;
+    return (events || []).filter((event) => {
+        if (!meetingCalendarMatchesPhaseFilter(event, timeFilter, now)) return false;
+        if (!meetingCalendarMatchesQuery(event, query)) return false;
+        if (selectedDate) {
+            const span = meetingCalendarEventDateSpan(event);
+            if (!span || selectedDate < span.startKey || selectedDate > span.endKey) return false;
+        }
+        return true;
+    });
+}
+
+function meetingCalendarCopyLink(link) {
+    const safe = meetingCalendarSafeLink(link);
+    if (!safe) {
+        showStatus("当前排期未填写有效会议链接", "error");
+        return;
+    }
+    const nav = typeof navigator !== "undefined" ? navigator : null;
+    if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
+        nav.clipboard.writeText(safe).then(() => {
+            showStatus("已复制会议链接", "ok");
+        }).catch(() => {
+            showStatus("复制失败，请手动复制链接", "error");
+        });
+        return;
+    }
+    showStatus("当前浏览器不支持自动复制，请手动复制链接", "error");
+}
+
+function meetingCalendarFindEventById(eventId) {
+    const id = Number(eventId);
+    if (!Number.isFinite(id) || id <= 0) return null;
+    return (meetingCalendarState.events || []).find((row) => Number(row.id) === id) || null;
+}
+
+function meetingCalendarJumpMailbox(contactId, email) {
+    const id = Number(contactId);
+    if (!Number.isFinite(id) || id <= 0) return;
+    if (meetingCalendarState.dialog && meetingCalendarState.dialog.open) {
+        closeMeetingCalendarDialog({ restoreFocus: false });
+    }
+    if (typeof openExpertMailbox === "function") openExpertMailbox(id, email || "");
+}
+
+function meetingCalendarJumpExpert(contactId) {
+    const id = Number(contactId);
+    if (!Number.isFinite(id) || id <= 0) return;
+    if (meetingCalendarState.dialog && meetingCalendarState.dialog.open) {
+        closeMeetingCalendarDialog({ restoreFocus: false });
+    }
+    if (typeof openContactInList === "function") openContactInList(id);
+}
+
+function meetingCalendarEventTooltip(event, now) {
+    const phase = meetingCalendarEventPhase(event, now);
+    const lines = [];
+    const name = meetingCalendarEventExpertLabel(event);
+    const country = meetingCalendarCountryText(event);
+    const stage = meetingCalendarStageText(event);
+    lines.push([name, country, stage].filter(Boolean).join(" · "));
+    const range = meetingCalendarEventTimeText(event, "list");
+    const duration = meetingCalendarDurationText(event);
+    if (range) lines.push(`${range}${duration ? `（${duration}）` : ""} · ${meetingCalendarPhaseLabel(phase, event, now)}`);
+    const local = meetingCalendarExpertLocalRange(event);
+    if (local) lines.push(local);
+    if (event && event.expertEmail) lines.push(`邮箱：${event.expertEmail}`);
+    if (event && event.senderAccountCode) lines.push(`发件账号：${event.senderAccountCode} · ${meetingCalendarSourceText(event)}`);
+    const link = meetingCalendarSafeLink(event && event.meetingLink);
+    if (link) lines.push(`会议链接：${link}`);
+    else if (phase === "TODAY" || phase === "ONGOING" || phase === "UPCOMING") lines.push("会议链接：尚未填写");
+    if (event && event.note) lines.push(`备注：${event.note}`);
+    if (meetingCalendarIsCancelled(event) && event && event.cancelReason) lines.push(`取消原因：${event.cancelReason}`);
+    return lines.filter(Boolean).join("\n");
+}
+
 function meetingCalendarFillEventButton(button, event, mode) {
     if (!button) return;
     const cancelled = meetingCalendarIsCancelled(event);
+    const phase = typeof meetingCalendarEventPhase === "function" ? meetingCalendarEventPhase(event) : (cancelled ? "CANCELLED" : "UPCOMING");
+    const hasLink = !!meetingCalendarSafeLink(event && event.meetingLink);
+    const linkState = cancelled ? "none" : (hasLink ? "ready" : (phase === "TODAY" || phase === "ONGOING" || phase === "UPCOMING" ? "missing" : "none"));
     button.setAttribute("data-event-id", String(event && event.id != null ? event.id : ""));
     button.setAttribute("data-cancelled", cancelled ? "true" : "false");
+    button.setAttribute("data-phase", phase);
+    button.setAttribute("data-link-state", linkState);
+    if (typeof meetingCalendarEventTooltip === "function") {
+        button.setAttribute("title", meetingCalendarEventTooltip(event));
+    }
     const timeEl = button.querySelector("time");
     if (timeEl) timeEl.textContent = meetingCalendarEventTimeText(event, mode);
     const strongEl = button.querySelector("strong");
     if (strongEl) strongEl.textContent = meetingCalendarEventExpertLabel(event);
     const statusEl = button.querySelector('[data-role="event-status"]');
-    if (statusEl) statusEl.textContent = cancelled ? "已取消" : "";
+    if (statusEl) {
+        if (cancelled) statusEl.textContent = "已取消";
+        else if (phase === "ONGOING") statusEl.textContent = "进行中";
+        else if (phase === "PAST") statusEl.textContent = "已结束";
+        else if (linkState === "missing") statusEl.textContent = "缺链接";
+        else statusEl.textContent = "";
+    }
 }
 
 function renderMeetingCalendarGrid(gridEl, cells, events) {
@@ -27530,12 +27835,201 @@ function renderMeetingCalendarGrid(gridEl, cells, events) {
         if (!cellEl) return;
         cellEl.setAttribute("data-outside", cell.outside ? "true" : "false");
         cellEl.setAttribute("data-today", cell.today ? "true" : "false");
+        cellEl.setAttribute("data-date", cell.key);
+        cellEl.setAttribute("data-selected", meetingCalendarState.selectedDate === cell.key ? "true" : "false");
         const numberEl = cellEl.querySelector('[data-role="day-number"]');
-        if (numberEl) numberEl.textContent = cell.dayNumber;
+        if (numberEl) {
+            numberEl.textContent = cell.dayNumber;
+            if (!cell.outside && typeof document !== "undefined" && typeof document.createElement === "function" && typeof numberEl.after === "function") {
+                const addBtn = document.createElement("button");
+                addBtn.className = "calendar-day-add";
+                addBtn.setAttribute("type", "button");
+                addBtn.setAttribute("data-calendar-action", "create-on-date");
+                addBtn.setAttribute("data-date", cell.key);
+                addBtn.setAttribute("title", `在 ${cell.key} 新增排期`);
+                addBtn.setAttribute("aria-label", `在 ${cell.key} 新增排期`);
+                addBtn.textContent = "+";
+                numberEl.after(addBtn);
+            }
+        }
         const eventsInCell = byDate.get(cell.key) || [];
         const buttons = cellEl.querySelectorAll(".calendar-event");
         eventsInCell.forEach((event, eventIndex) => meetingCalendarFillEventButton(buttons[eventIndex], event, "month"));
     });
+}
+
+function meetingCalendarAppendMetaText(container, items) {
+    items.filter(Boolean).forEach((text, index) => {
+        if (index > 0) {
+            const sep = document.createElement("span");
+            sep.className = "calendar-meta-sep";
+            sep.textContent = "·";
+            container.appendChild(sep);
+        }
+        const span = document.createElement("span");
+        span.textContent = text;
+        container.appendChild(span);
+    });
+}
+
+function meetingCalendarBuildCardContent(card, event, options) {
+    const opts = options || {};
+    const now = opts.now || new Date();
+    const phase = meetingCalendarEventPhase(event, now);
+    const cancelled = phase === "CANCELLED";
+    const duration = meetingCalendarDurationText(event);
+    const country = meetingCalendarCountryText(event);
+    const stage = meetingCalendarStageText(event);
+    const localTime = meetingCalendarExpertLocalRange(event);
+    const link = meetingCalendarSafeLink(event && event.meetingLink);
+    const missingLink = !link && (phase === "TODAY" || phase === "ONGOING" || phase === "UPCOMING");
+
+    card.setAttribute("data-phase", phase);
+    card.setAttribute("data-cancelled", cancelled ? "true" : "false");
+
+    if (!opts.skipHeader) {
+        const head = document.createElement("div");
+        head.className = "calendar-card-time-row";
+        const timeEl = document.createElement("time");
+        timeEl.textContent = `${meetingCalendarEventTimeText(event, "list")}${duration ? `（${duration}）` : ""}`;
+        head.appendChild(timeEl);
+        const badgeEl = document.createElement("span");
+        badgeEl.className = "calendar-phase-badge";
+        badgeEl.setAttribute("data-phase", phase);
+        badgeEl.textContent = meetingCalendarPhaseLabel(phase, event, now);
+        head.appendChild(badgeEl);
+        card.appendChild(head);
+    }
+
+    if (localTime) {
+        const localEl = document.createElement("p");
+        localEl.className = "calendar-card-local";
+        localEl.textContent = localTime;
+        card.appendChild(localEl);
+    }
+
+    const identity = document.createElement("div");
+    identity.className = "calendar-card-identity";
+    if (!opts.skipHeader) {
+        const titleEl = document.createElement("h3");
+        titleEl.textContent = meetingCalendarEventExpertLabel(event);
+        identity.appendChild(titleEl);
+    }
+    if (opts.skipHeader && duration) {
+        const durChip = document.createElement("span");
+        durChip.className = "calendar-chip";
+        durChip.textContent = duration;
+        identity.appendChild(durChip);
+    }
+    if (opts.skipHeader) {
+        const badgeEl = document.createElement("span");
+        badgeEl.className = "calendar-phase-badge";
+        badgeEl.setAttribute("data-phase", phase);
+        badgeEl.textContent = meetingCalendarPhaseLabel(phase, event, now);
+        identity.appendChild(badgeEl);
+    }
+    if (country) {
+        const chip = document.createElement("span");
+        chip.className = "calendar-chip";
+        chip.textContent = country;
+        identity.appendChild(chip);
+    }
+    if (stage) {
+        const chip = document.createElement("span");
+        chip.className = "calendar-chip calendar-chip-stage";
+        chip.textContent = stage;
+        identity.appendChild(chip);
+    }
+    if (identity.childNodes.length > 0) card.appendChild(identity);
+
+    const meta = document.createElement("div");
+    meta.className = "calendar-card-meta";
+    meetingCalendarAppendMetaText(meta, [
+        event && event.expertEmail ? String(event.expertEmail) : "",
+        event && event.senderAccountCode ? `发件：${event.senderAccountCode}` : "",
+        meetingCalendarSourceText(event)
+    ]);
+    if (meta.childNodes.length > 0) card.appendChild(meta);
+
+    if (!cancelled && (link || missingLink)) {
+        const linkRow = document.createElement("div");
+        linkRow.className = missingLink ? "calendar-card-link is-missing" : "calendar-card-link";
+        const label = document.createElement("span");
+        label.className = "calendar-card-link-label";
+        label.textContent = link ? `${meetingCalendarLinkLabel(link)}已就绪` : "尚未填写会议链接";
+        if (link) label.setAttribute("title", link);
+        linkRow.appendChild(label);
+        const tools = document.createElement("div");
+        tools.className = "calendar-card-link-tools";
+        if (link) {
+            const copyBtn = document.createElement("button");
+            copyBtn.className = "button calendar-mini-btn";
+            copyBtn.setAttribute("type", "button");
+            copyBtn.setAttribute("data-calendar-action", "copy-link");
+            copyBtn.setAttribute("data-link", link);
+            copyBtn.textContent = "复制";
+            tools.appendChild(copyBtn);
+            if (!opts.skipJoinLink) {
+                const openAnchor = document.createElement("a");
+                openAnchor.className = "button calendar-mini-btn calendar-mini-btn-accent";
+                openAnchor.setAttribute("href", link);
+                openAnchor.setAttribute("target", "_blank");
+                openAnchor.setAttribute("rel", "noopener");
+                openAnchor.textContent = "入会 ↗";
+                tools.appendChild(openAnchor);
+            }
+        } else {
+            const fillBtn = document.createElement("button");
+            fillBtn.className = "button calendar-mini-btn";
+            fillBtn.setAttribute("type", "button");
+            fillBtn.setAttribute("data-event-id", String(event.id));
+            fillBtn.textContent = "去补填";
+            tools.appendChild(fillBtn);
+        }
+        linkRow.appendChild(tools);
+        card.appendChild(linkRow);
+    }
+
+    if (cancelled && event && event.cancelReason) {
+        const noteEl = document.createElement("p");
+        noteEl.className = "calendar-card-note is-cancel";
+        noteEl.textContent = `取消原因：${event.cancelReason}`;
+        card.appendChild(noteEl);
+    } else if (event && event.note) {
+        const noteEl = document.createElement("p");
+        noteEl.className = "calendar-card-note";
+        noteEl.setAttribute("title", event.note);
+        noteEl.textContent = event.note;
+        card.appendChild(noteEl);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "calendar-card-actions";
+    if (event && event.contactId != null) {
+        const mailBtn = document.createElement("button");
+        mailBtn.className = "button calendar-mini-btn calendar-mini-btn-accent";
+        mailBtn.setAttribute("type", "button");
+        mailBtn.setAttribute("data-calendar-action", "open-mailbox");
+        mailBtn.setAttribute("data-contact-id", String(event.contactId));
+        mailBtn.setAttribute("data-email", event.expertEmail ? String(event.expertEmail) : "");
+        mailBtn.textContent = "收发件箱";
+        actions.appendChild(mailBtn);
+
+        const expertBtn = document.createElement("button");
+        expertBtn.className = "button calendar-mini-btn";
+        expertBtn.setAttribute("type", "button");
+        expertBtn.setAttribute("data-calendar-action", "open-expert");
+        expertBtn.setAttribute("data-contact-id", String(event.contactId));
+        expertBtn.textContent = "专家详情";
+        actions.appendChild(expertBtn);
+    }
+    const detailBtn = document.createElement("button");
+    detailBtn.className = "button calendar-mini-btn calendar-mini-btn-ghost";
+    detailBtn.setAttribute("type", "button");
+    detailBtn.setAttribute("data-event-id", String(event.id));
+    detailBtn.textContent = cancelled ? "查看详情" : "编辑 / 改期";
+    actions.appendChild(detailBtn);
+    card.appendChild(actions);
 }
 
 function renderMeetingCalendarList(listEl, events) {
@@ -27548,31 +28042,47 @@ function renderMeetingCalendarList(listEl, events) {
     if (!events || events.length === 0) {
         listEl.innerHTML = '<p class="calendar-note"></p>';
         listEl.querySelector(".calendar-note").textContent =
-            `${meetingCalendarMonthLabel()}暂无排期${meetingCalendarState.showCancelled ? "（含已取消）" : ""}`;
+            `${meetingCalendarMonthLabel()}暂无符合条件的排期${meetingCalendarState.showCancelled ? "（含已取消）" : ""}`;
         return;
     }
-    listEl.innerHTML = MEETING_CALENDAR_EVENT_SKELETON.repeat(events.length);
+    const richDom = typeof listEl.querySelector === "function" && typeof document !== "undefined" && typeof document.createElement === "function";
+    listEl.innerHTML = richDom
+        ? events.map(() => `<article class="calendar-list-card">${MEETING_CALENDAR_EVENT_SKELETON}<div class="calendar-list-card-extra" data-role="list-card-extra"></div></article>`).join("")
+        : MEETING_CALENDAR_EVENT_SKELETON.repeat(events.length);
     const buttons = listEl.querySelectorAll(".calendar-event");
+    const extras = richDom ? listEl.querySelectorAll('[data-role="list-card-extra"]') : [];
+    const now = new Date();
     events.forEach((event, index) => {
         const button = buttons[index];
         meetingCalendarFillEventButton(button, event, "list");
         const link = meetingCalendarSafeLink(event && event.meetingLink);
-        if (!button || !link) return;
-        const anchor = document.createElement("a");
-        anchor.className = "calendar-meeting-link";
-        anchor.setAttribute("href", link);
-        anchor.setAttribute("target", "_blank");
-        anchor.setAttribute("rel", "noopener");
-        anchor.textContent = meetingCalendarLinkLabel(link);
-        button.after(anchor);
+        if (button && link) {
+            const anchor = document.createElement("a");
+            anchor.className = "calendar-meeting-link";
+            anchor.setAttribute("href", link);
+            anchor.setAttribute("target", "_blank");
+            anchor.setAttribute("rel", "noopener");
+            anchor.textContent = meetingCalendarLinkLabel(link);
+            button.after(anchor);
+        }
+        if (richDom && extras[index] && typeof meetingCalendarBuildCardContent === "function") {
+            meetingCalendarBuildCardContent(extras[index], event, { now, skipHeader: true, skipJoinLink: true });
+        }
     });
 }
 
 function meetingCalendarStatusText() {
     if (meetingCalendarState.loading) return "排期加载中…";
     if (meetingCalendarState.error) return "排期加载失败";
-    const count = meetingCalendarMonthEvents(meetingCalendarState.events).length;
-    return `${meetingCalendarMonthLabel()}共 ${count} 场排期${meetingCalendarState.showCancelled ? "（含已取消）" : ""}`;
+    const monthEvents = meetingCalendarMonthEvents(meetingCalendarState.events);
+    const filtered = typeof meetingCalendarFilteredEvents === "function"
+        ? meetingCalendarFilteredEvents(monthEvents, { applySelectedDate: false })
+        : monthEvents;
+    const suffix = meetingCalendarState.showCancelled ? "（含已取消）" : "";
+    if (filtered.length !== monthEvents.length) {
+        return `${meetingCalendarMonthLabel()}共 ${monthEvents.length} 场 · 筛选命中 ${filtered.length} 场${suffix}`;
+    }
+    return `${meetingCalendarMonthLabel()}共 ${monthEvents.length} 场排期${suffix}`;
 }
 
 /** 网格含相邻月份；月统计、列表与侧栏只取和当前北京月份相交的排期。 */
@@ -27599,30 +28109,113 @@ function meetingCalendarOverview(events, now) {
     };
 }
 
-function renderMeetingCalendarOverview(root, events) {
-    const counts = meetingCalendarOverview(events);
+function meetingCalendarSyncFilterControls(root) {
+    if (!root) return;
+    const searchInput = root.querySelector('[data-role="calendar-search"]');
+    if (searchInput && searchInput.value !== (meetingCalendarState.query || "")) {
+        searchInput.value = meetingCalendarState.query || "";
+    }
+    if (typeof root.querySelectorAll === "function") {
+        root.querySelectorAll('[data-calendar-action="filter-phase"]').forEach((btn) => {
+            btn.setAttribute("aria-pressed", btn.getAttribute("data-phase") === (meetingCalendarState.timeFilter || "ALL") ? "true" : "false");
+        });
+        root.querySelectorAll('[data-calendar-action="agenda-sort"]').forEach((btn) => {
+            btn.setAttribute("aria-pressed", btn.getAttribute("data-sort") === (meetingCalendarState.agendaSort || "smart") ? "true" : "false");
+        });
+    }
+}
+
+function renderMeetingCalendarOverview(root, monthEvents, agendaEvents) {
+    const now = new Date();
+    const counts = meetingCalendarOverview(monthEvents, now);
     ["month", "upcoming", "today"].forEach((key) => {
         const el = root.querySelector(`[data-role="${key}-count"]`);
         if (el) el.textContent = meetingCalendarState.loading || meetingCalendarState.error ? "—" : String(counts[key]);
     });
+    const missingEl = root.querySelector('[data-role="missing-link-count"]');
+    if (missingEl) {
+        missingEl.textContent = meetingCalendarState.loading || meetingCalendarState.error
+            ? "—"
+            : String(meetingCalendarMissingLinkCount(monthEvents, now));
+    }
+
+    const displayEvents = Array.isArray(agendaEvents) ? agendaEvents : monthEvents;
+    const summaryEl = root.querySelector('[data-role="agenda-summary"]');
+    if (summaryEl) {
+        if (meetingCalendarState.loading) summaryEl.textContent = "加载中…";
+        else if (meetingCalendarState.error) summaryEl.textContent = "加载失败";
+        else {
+            const upcomingCount = displayEvents.filter((e) => {
+                const p = meetingCalendarEventPhase(e, now);
+                return p === "TODAY" || p === "ONGOING" || p === "UPCOMING";
+            }).length;
+            const pastCount = displayEvents.filter((e) => meetingCalendarEventPhase(e, now) === "PAST").length;
+            summaryEl.textContent = `显示 ${displayEvents.length} 场（待召开 ${upcomingCount} · 已结束 ${pastCount}）`;
+        }
+    }
+
+    const chipWrap = root.querySelector('[data-role="selected-date-chip"]');
+    if (chipWrap) {
+        chipWrap.textContent = "";
+        if (meetingCalendarState.selectedDate && typeof document !== "undefined" && typeof document.createElement === "function") {
+            const chip = document.createElement("button");
+            chip.className = "calendar-date-chip";
+            chip.setAttribute("type", "button");
+            chip.setAttribute("data-calendar-action", "clear-date-filter");
+            chip.setAttribute("title", "点击清除日期筛选");
+            chip.textContent = `${meetingCalendarState.selectedDate.slice(5)} ×`;
+            chipWrap.appendChild(chip);
+        }
+    }
+
     const agenda = root.querySelector('[data-role="calendar-agenda"]');
     if (!agenda) return;
-    if (meetingCalendarState.loading || meetingCalendarState.error || !events.length) {
+    if (meetingCalendarState.loading || meetingCalendarState.error || !displayEvents.length) {
         agenda.innerHTML = '<p class="calendar-agenda-empty"></p>';
         agenda.querySelector("p").textContent = meetingCalendarState.loading ? "排期加载中…"
-            : meetingCalendarState.error ? "排期加载失败，请刷新重试" : "本月暂无会议安排";
+            : meetingCalendarState.error ? "排期加载失败，请刷新重试"
+            : (meetingCalendarState.selectedDate || meetingCalendarState.query || meetingCalendarState.timeFilter !== "ALL")
+                ? "当前筛选条件下暂无会议安排"
+                : "本月暂无会议安排";
         return;
     }
-    agenda.innerHTML = '<article class="calendar-agenda-card"><time></time><h3></h3><p></p><button class="button" data-event-id=""></button></article>'.repeat(events.length);
-    agenda.querySelectorAll(".calendar-agenda-card").forEach((card, index) => {
-        const event = events[index];
-        card.querySelector("time").textContent = meetingCalendarEventTimeText(event, "list");
-        card.querySelector("h3").textContent = meetingCalendarEventExpertLabel(event);
-        card.querySelector("p").textContent = "北京时间（UTC+08:00）";
-        const button = card.querySelector("button");
-        button.setAttribute("data-event-id", String(event.id));
-        button.textContent = meetingCalendarIsCancelled(event) ? "已取消 · 查看详情" : "变更日期 ↗";
+
+    agenda.textContent = "";
+    const appendCard = (event) => {
+        const card = document.createElement("article");
+        card.className = "calendar-agenda-card";
+        meetingCalendarBuildCardContent(card, event, { now });
+        agenda.appendChild(card);
+    };
+
+    const useSmart = meetingCalendarState.agendaSort !== "chrono"
+        && !meetingCalendarState.selectedDate
+        && meetingCalendarState.timeFilter !== "PAST";
+    if (!useSmart) {
+        displayEvents.forEach(appendCard);
+        return;
+    }
+
+    const priority = displayEvents.filter((e) => {
+        const p = meetingCalendarEventPhase(e, now);
+        return p === "ONGOING" || p === "TODAY" || p === "UPCOMING";
     });
+    const settled = displayEvents.filter((e) => {
+        const p = meetingCalendarEventPhase(e, now);
+        return p === "PAST" || p === "CANCELLED";
+    });
+    priority.forEach(appendCard);
+    if (settled.length > 0) {
+        const expanded = !!meetingCalendarState.pastExpanded || priority.length === 0;
+        const toggle = document.createElement("button");
+        toggle.className = "calendar-agenda-toggle";
+        toggle.setAttribute("type", "button");
+        toggle.setAttribute("data-calendar-action", "toggle-past");
+        toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+        toggle.textContent = `已结束 / 已取消（${settled.length} 场）${expanded ? " ▲" : " ▼"}`;
+        agenda.appendChild(toggle);
+        if (expanded) settled.forEach(appendCard);
+    }
 }
 
 function renderMeetingCalendar() {
@@ -27641,6 +28234,7 @@ function renderMeetingCalendar() {
     if (listButton) listButton.setAttribute("aria-pressed", meetingCalendarState.viewMode === "list" ? "true" : "false");
     const cancelledBox = root.querySelector('[data-role="show-cancelled"]');
     if (cancelledBox) cancelledBox.checked = !!meetingCalendarState.showCancelled;
+    if (typeof meetingCalendarSyncFilterControls === "function") meetingCalendarSyncFilterControls(root);
     const statusEl = root.querySelector('[data-role="calendar-status"]');
     if (statusEl) statusEl.textContent = meetingCalendarStatusText();
     const monthView = meetingCalendarState.viewMode === "month";
@@ -27650,9 +28244,15 @@ function renderMeetingCalendar() {
     const listEl = root.querySelector('[data-role="calendar-list"]');
     meetingCalendarSetHidden(listEl, monthView);
     const monthEvents = meetingCalendarMonthEvents(meetingCalendarState.events);
-    renderMeetingCalendarOverview(root, monthEvents);
-    if (monthView) renderMeetingCalendarGrid(gridEl, meetingCalendarGridCells(), meetingCalendarState.events);
-    else renderMeetingCalendarList(listEl, monthEvents);
+    const gridEvents = typeof meetingCalendarFilteredEvents === "function"
+        ? meetingCalendarFilteredEvents(meetingCalendarState.events, { applySelectedDate: false })
+        : meetingCalendarState.events;
+    const filteredMonthEvents = typeof meetingCalendarFilteredEvents === "function"
+        ? meetingCalendarFilteredEvents(monthEvents, { applySelectedDate: true })
+        : monthEvents;
+    renderMeetingCalendarOverview(root, monthEvents, filteredMonthEvents);
+    if (monthView) renderMeetingCalendarGrid(gridEl, meetingCalendarGridCells(), gridEvents);
+    else renderMeetingCalendarList(listEl, filteredMonthEvents);
 }
 
 /** I-1/I-3：进入 Tab 或写成功后才回读；旧响应按 seq 丢弃。 */
@@ -27734,20 +28334,128 @@ function refreshMeetingCalendarDialogTimeSummary() {
     if (ds.mode === "cancel" || ds.mode === "view") {
         const event = ds.event;
         const when = event ? formatBeijingMeetingRange(event.startUtc, event.endUtc) : "";
+        const duration = event && typeof meetingCalendarDurationText === "function" ? meetingCalendarDurationText(event) : "";
+        const local = event && typeof meetingCalendarExpertLocalRange === "function" ? meetingCalendarExpertLocalRange(event) : "";
         let suffix = "";
         if (ds.mode === "cancel") {
             suffix = " · 确认取消后不可恢复";
         } else if (meetingCalendarIsCancelled(event)) {
             suffix = ` · 已取消${event.cancelReason ? ` · 原因：${event.cancelReason}` : ""}`;
         }
-        el.textContent = `${MEETING_CALENDAR_TIME_LABEL}：${when}${suffix}`;
+        const durPart = duration ? `（${duration}）` : "";
+        const localPart = local ? ` · ${local}` : "";
+        el.textContent = `${MEETING_CALENDAR_TIME_LABEL}：${when}${durPart}${localPart}${suffix}`;
         return;
     }
     const start = meetingCalendarBeijingTextToInstant((meetingCalendarField("startBeijing") || {}).value);
     const end = meetingCalendarBeijingTextToInstant((meetingCalendarField("endBeijing") || {}).value);
-    el.textContent = (start && end)
-        ? `${MEETING_CALENDAR_TIME_LABEL}：${formatBeijingMeetingRange(start.toISOString(), end.toISOString())}`
-        : `${MEETING_CALENDAR_TIME_LABEL}：请填写开始与结束时间`;
+    if (start && end) {
+        const previewEvent = Object.assign({}, ds.event || {}, {
+            startUtc: start.toISOString(),
+            endUtc: end.toISOString()
+        });
+        const duration = typeof meetingCalendarDurationText === "function" ? meetingCalendarDurationText(previewEvent) : "";
+        const local = typeof meetingCalendarExpertLocalRange === "function" ? meetingCalendarExpertLocalRange(previewEvent) : "";
+        const durPart = duration ? `（${duration}）` : "";
+        const localPart = local ? ` · ${local}` : "";
+        el.textContent = `${MEETING_CALENDAR_TIME_LABEL}：${formatBeijingMeetingRange(previewEvent.startUtc, previewEvent.endUtc)}${durPart}${localPart}`;
+    } else {
+        el.textContent = `${MEETING_CALENDAR_TIME_LABEL}：请填写开始与结束时间`;
+    }
+}
+
+function renderMeetingCalendarDialogExtras() {
+    const dialog = meetingCalendarDialogEl();
+    if (!dialog || typeof document === "undefined" || typeof document.createElement !== "function") return;
+    const ds = meetingCalendarState.dialog;
+    const event = ds.event;
+    const nameEl = dialog.querySelector('[data-role="expert-name"]');
+    let expertBar = dialog.querySelector('[data-role="dialog-expert-bar"]');
+    if (!expertBar && nameEl && typeof nameEl.after === "function") {
+        expertBar = document.createElement("div");
+        expertBar.className = "calendar-dialog-expert-bar calendar-wide";
+        expertBar.setAttribute("data-role", "dialog-expert-bar");
+        nameEl.after(expertBar);
+    }
+    if (expertBar) {
+        expertBar.textContent = "";
+        const contactId = event && event.contactId != null ? Number(event.contactId) : Number(ds.contactId);
+        const showBar = !ds.delegated && ds.mode !== "create" && Number.isFinite(contactId) && contactId > 0;
+        meetingCalendarSetHidden(expertBar, !showBar);
+        if (showBar) {
+            const info = document.createElement("div");
+            info.className = "calendar-dialog-expert-info";
+            const badges = document.createElement("div");
+            badges.className = "calendar-card-identity";
+            const country = event ? meetingCalendarCountryText(event) : "";
+            const stage = event ? meetingCalendarStageText(event) : "";
+            if (country) {
+                const chip = document.createElement("span");
+                chip.className = "calendar-chip";
+                chip.textContent = country;
+                badges.appendChild(chip);
+            }
+            if (stage) {
+                const chip = document.createElement("span");
+                chip.className = "calendar-chip calendar-chip-stage";
+                chip.textContent = stage;
+                badges.appendChild(chip);
+            }
+            if (badges.childNodes.length > 0) info.appendChild(badges);
+            const meta = document.createElement("div");
+            meta.className = "calendar-card-meta";
+            meetingCalendarAppendMetaText(meta, [
+                event && event.expertEmail ? String(event.expertEmail) : "",
+                event && event.senderAccountCode ? `发件：${event.senderAccountCode}` : "",
+                event ? meetingCalendarSourceText(event) : ""
+            ]);
+            if (meta.childNodes.length > 0) info.appendChild(meta);
+            expertBar.appendChild(info);
+
+            const jumps = document.createElement("div");
+            jumps.className = "calendar-dialog-expert-jumps";
+            const mailBtn = document.createElement("button");
+            mailBtn.className = "button calendar-mini-btn calendar-mini-btn-accent";
+            mailBtn.setAttribute("type", "button");
+            mailBtn.setAttribute("data-calendar-action", "open-mailbox");
+            mailBtn.setAttribute("data-contact-id", String(contactId));
+            mailBtn.setAttribute("data-email", event && event.expertEmail ? String(event.expertEmail) : "");
+            mailBtn.textContent = "打开收发件箱 ↗";
+            jumps.appendChild(mailBtn);
+
+            const expertBtn = document.createElement("button");
+            expertBtn.className = "button calendar-mini-btn";
+            expertBtn.setAttribute("type", "button");
+            expertBtn.setAttribute("data-calendar-action", "open-expert");
+            expertBtn.setAttribute("data-contact-id", String(contactId));
+            expertBtn.textContent = "查看专家详情 ↗";
+            jumps.appendChild(expertBtn);
+            expertBar.appendChild(jumps);
+        }
+    }
+
+    const sourceEl = dialog.querySelector('[data-role="source-summary"]');
+    let linkTools = dialog.querySelector('[data-role="dialog-link-tools"]');
+    if (!linkTools && sourceEl && typeof sourceEl.after === "function") {
+        linkTools = document.createElement("div");
+        linkTools.className = "calendar-dialog-link-tools";
+        linkTools.setAttribute("data-role", "dialog-link-tools");
+        sourceEl.after(linkTools);
+    }
+    if (linkTools) {
+        linkTools.textContent = "";
+        const safeLink = event && ds.mode !== "create" ? meetingCalendarSafeLink(event.meetingLink) : "";
+        meetingCalendarSetHidden(linkTools, !safeLink);
+        if (safeLink) {
+            const copyBtn = document.createElement("button");
+            copyBtn.className = "button calendar-mini-btn";
+            copyBtn.setAttribute("type", "button");
+            copyBtn.setAttribute("data-calendar-action", "copy-link");
+            copyBtn.setAttribute("data-link", safeLink);
+            copyBtn.textContent = "复制会议链接";
+            linkTools.appendChild(copyBtn);
+        }
+    }
 }
 
 function renderMeetingCalendarDialogSourceSummary() {
@@ -27819,9 +28527,13 @@ function fillMeetingCalendarDialogFields() {
     const ds = meetingCalendarState.dialog;
     const event = ds.event;
     const startField = meetingCalendarField("startBeijing");
-    if (startField) startField.value = event ? meetingCalendarBeijingLocalValue(event.startUtc) : "";
+    const defaultStart = (!event && ds.defaultDateKey && /^\d{4}-\d{2}-\d{2}$/.test(ds.defaultDateKey))
+        ? `${ds.defaultDateKey}T10:00` : "";
+    const defaultEnd = (!event && ds.defaultDateKey && /^\d{4}-\d{2}-\d{2}$/.test(ds.defaultDateKey))
+        ? `${ds.defaultDateKey}T10:30` : "";
+    if (startField) startField.value = event ? meetingCalendarBeijingLocalValue(event.startUtc) : defaultStart;
     const endField = meetingCalendarField("endBeijing");
-    if (endField) endField.value = event ? meetingCalendarBeijingLocalValue(event.endUtc) : "";
+    if (endField) endField.value = event ? meetingCalendarBeijingLocalValue(event.endUtc) : defaultEnd;
     const linkField = meetingCalendarField("meetingLink");
     if (linkField) linkField.value = event && event.meetingLink ? String(event.meetingLink) : "";
     const noteField = meetingCalendarField("note");
@@ -27886,6 +28598,7 @@ function applyMeetingCalendarDialogMode() {
     meetingCalendarSetHidden(dialog.querySelector('[data-role="source-summary"]'), mode === "create");
     refreshMeetingCalendarDialogTimeSummary();
     renderMeetingCalendarDialogSourceSummary();
+    if (typeof renderMeetingCalendarDialogExtras === "function") renderMeetingCalendarDialogExtras();
 }
 
 function renderMeetingCalendarDialogEventList() {
@@ -27924,6 +28637,7 @@ function openMeetingCalendarDialog(options) {
     ds.pickEvents = Array.isArray(opts.pickEvents) ? opts.pickEvents : [];
     ds.pickMode = opts.pickMode || "";
     ds.expertLabel = String(opts.expertLabel || meetingCalendarEventExpertLabel(opts.event) || "");
+    ds.defaultDateKey = String(opts.defaultDateKey || "");
     ds.saving = false;
     ds.returnFocus = (typeof document !== "undefined" && document.activeElement) ? document.activeElement : null;
     fillMeetingCalendarDialogFields();
@@ -28145,10 +28859,70 @@ function onMeetingCalendarClick(event) {
             openMeetingCalendarDialog({ mode: "create" });
             return;
         }
+        if (action === "create-on-date") {
+            const dateKey = actionButton.getAttribute("data-date") || "";
+            openMeetingCalendarDialog({ mode: "create", defaultDateKey: dateKey });
+            return;
+        }
+        if (action === "filter-phase") {
+            meetingCalendarState.timeFilter = actionButton.getAttribute("data-phase") || "ALL";
+            renderMeetingCalendar();
+            return;
+        }
+        if (action === "agenda-sort") {
+            meetingCalendarState.agendaSort = actionButton.getAttribute("data-sort") || "smart";
+            renderMeetingCalendar();
+            return;
+        }
+        if (action === "toggle-past") {
+            meetingCalendarState.pastExpanded = !meetingCalendarState.pastExpanded;
+            renderMeetingCalendar();
+            return;
+        }
+        if (action === "clear-date-filter") {
+            meetingCalendarState.selectedDate = null;
+            renderMeetingCalendar();
+            return;
+        }
+        if (action === "copy-link") {
+            if (typeof meetingCalendarCopyLink === "function") meetingCalendarCopyLink(actionButton.getAttribute("data-link") || "");
+            return;
+        }
+        if (action === "open-mailbox") {
+            if (typeof meetingCalendarJumpMailbox === "function") {
+                meetingCalendarJumpMailbox(actionButton.getAttribute("data-contact-id"), actionButton.getAttribute("data-email") || "");
+            }
+            return;
+        }
+        if (action === "open-expert") {
+            if (typeof meetingCalendarJumpExpert === "function") {
+                meetingCalendarJumpExpert(actionButton.getAttribute("data-contact-id"));
+            }
+            return;
+        }
         return;
     }
     const eventButton = target.closest("[data-event-id]");
-    if (eventButton) openMeetingCalendarEvent(eventButton.getAttribute("data-event-id"));
+    if (eventButton) {
+        openMeetingCalendarEvent(eventButton.getAttribute("data-event-id"));
+        return;
+    }
+    if (target.closest("a[href]")) return;
+    const dayCell = target.closest(".calendar-day[data-date]");
+    if (dayCell && dayCell.getAttribute("data-outside") !== "true") {
+        const dateKey = dayCell.getAttribute("data-date") || "";
+        meetingCalendarState.selectedDate = meetingCalendarState.selectedDate === dateKey ? null : dateKey;
+        renderMeetingCalendar();
+    }
+}
+
+function onMeetingCalendarInput(event) {
+    const target = event && event.target;
+    if (!target || typeof target.getAttribute !== "function") return;
+    if (target.getAttribute("data-role") === "calendar-search") {
+        meetingCalendarState.query = String(target.value || "");
+        renderMeetingCalendar();
+    }
 }
 
 function onMeetingCalendarChange(event) {
@@ -28180,6 +28954,22 @@ function onMeetingCalendarDialogClick(event) {
         }
         if (action === "confirm-cancel") {
             confirmMeetingCalendarCancel();
+            return;
+        }
+        if (action === "copy-link") {
+            if (typeof meetingCalendarCopyLink === "function") meetingCalendarCopyLink(actionButton.getAttribute("data-link") || "");
+            return;
+        }
+        if (action === "open-mailbox") {
+            if (typeof meetingCalendarJumpMailbox === "function") {
+                meetingCalendarJumpMailbox(actionButton.getAttribute("data-contact-id"), actionButton.getAttribute("data-email") || "");
+            }
+            return;
+        }
+        if (action === "open-expert") {
+            if (typeof meetingCalendarJumpExpert === "function") {
+                meetingCalendarJumpExpert(actionButton.getAttribute("data-contact-id"));
+            }
             return;
         }
         return;
@@ -28224,6 +29014,7 @@ function ensureMeetingCalendarBound() {
     if (root && root.dataset.meetingCalendarBound !== "1") {
         root.dataset.meetingCalendarBound = "1";
         root.addEventListener("click", onMeetingCalendarClick);
+        root.addEventListener("input", onMeetingCalendarInput);
         root.addEventListener("change", onMeetingCalendarChange);
     }
     const dialog = meetingCalendarDialogEl();

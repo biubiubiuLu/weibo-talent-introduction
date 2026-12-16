@@ -13779,3 +13779,107 @@ body[data-restricted-admin="true"] [data-action="send-manual-rich-reply"]{displa
 .mail-chat .mailbox-stale-days{display:inline-flex;align-items:center;padding:1px 5px;border:1px solid #d5e2fb;border-radius:4px;background:#eef4ff;color:#246aeb;font-size:10px;font-weight:500;line-height:1.4;font-variant-numeric:tabular-nums;white-space:nowrap}
 :root[data-console-theme=dark] .console-ui .mail-chat .mailbox-stale-days{background:#dce7fb;border-color:#b4c9ed;color:#205aca}
 @media(max-width:760px){#view-mailbox.mc-refined .mail-chat .mc-filter.mailbox-tab-primary,#view-mailbox.mc-refined .mail-chat .mailbox-tab-more-btn,#view-mailbox.mc-refined .mail-chat .mc-filter.mailbox-tab-more-item{min-height:44px;height:auto}}
+
+
+/* meeting-calendar-enrichment: compact KPI bar, filters, rich cards & cross-page jumps */
+#view-meeting-calendar .calendar-overview{gap:24px;padding:12px 18px}
+#view-meeting-calendar .calendar-overview-icon{width:36px;height:36px;font-size:20px;border-radius:10px}
+#view-meeting-calendar .calendar-metric{min-width:0;gap:10px}
+#view-meeting-calendar .calendar-metric strong{font-size:22px;line-height:1.15}
+#view-meeting-calendar .calendar-metric-warn strong{color:#d97706}
+#view-meeting-calendar .calendar-dot.amber{background:#f59e0b}
+#view-meeting-calendar .calendar-dot.muted{background:#94a3b8}
+#view-meeting-calendar .calendar-layout{grid-template-columns:minmax(0,1fr) 344px;gap:14px}
+#view-meeting-calendar .calendar-filter-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;padding:10px 16px}
+#view-meeting-calendar .calendar-filter-main{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;flex:1}
+#view-meeting-calendar .calendar-search-input{height:30px;min-height:30px;width:210px;max-width:100%;padding:0 10px;border:1px solid #d5dfec;border-radius:8px;background:#f8fafc;color:#1e293b;font-size:12px}
+#view-meeting-calendar .calendar-search-input:focus{outline:none;border-color:#2563eb;background:#fff}
+#view-meeting-calendar .calendar-phase-pills,#view-meeting-calendar .calendar-agenda-sort{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+#view-meeting-calendar .calendar-pill{height:26px;min-height:26px;padding:0 9px;border:1px solid #d5dfec;border-radius:999px;background:#fff;color:#475569;font-size:11.5px;font-weight:500;cursor:pointer;transition:background .14s,border-color .14s,color .14s}
+#view-meeting-calendar .calendar-pill:hover{background:#f1f5f9;color:#1e293b}
+#view-meeting-calendar .calendar-pill[aria-pressed="true"]{background:#eff6ff;border-color:#bfdbfe;color:#2563eb;font-weight:600}
+#view-meeting-calendar .calendar-day{position:relative;cursor:pointer;transition:background .12s,box-shadow .12s}
+#view-meeting-calendar .calendar-day[data-outside="false"]:hover{background:#f8fafc}
+#view-meeting-calendar .calendar-day[data-selected="true"]{box-shadow:inset 0 0 0 2px #2563eb;background:#f0f6ff}
+#view-meeting-calendar .calendar-day-add{position:absolute;top:6px;right:6px;width:20px;height:20px;min-height:20px;padding:0;border:0;border-radius:6px;background:#e2e8f0;color:#334155;font-size:14px;line-height:1;cursor:pointer;opacity:0;display:inline-flex;align-items:center;justify-content:center;transition:opacity .12s,background .12s,color .12s}
+#view-meeting-calendar .calendar-day:hover .calendar-day-add,#view-meeting-calendar .calendar-day-add:focus-visible{opacity:1}
+#view-meeting-calendar .calendar-day-add:hover{background:#2563eb;color:#fff}
+#view-meeting-calendar .calendar-event[data-phase="TODAY"],
+#view-meeting-calendar .calendar-event[data-phase="ONGOING"]{border-left-color:#059669;background:#ecfdf5;color:#065f46}
+#view-meeting-calendar .calendar-event[data-phase="TODAY"]:hover,
+#view-meeting-calendar .calendar-event[data-phase="ONGOING"]:hover{background:#d1fae5}
+#view-meeting-calendar .calendar-event[data-phase="PAST"]{border-left-color:#94a3b8;background:#f1f5f9;color:#64748b}
+#view-meeting-calendar .calendar-event[data-phase="PAST"]:hover{background:#e2e8f0;color:#334155}
+#view-meeting-calendar .calendar-event[data-link-state="missing"] [data-role="event-status"]{color:#b45309;font-weight:600}
+#view-meeting-calendar .calendar-legend{display:inline-flex;align-items:center;flex-wrap:wrap;gap:12px}
+#view-meeting-calendar .calendar-agenda-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 14px 10px;border-bottom:1px solid #e2e8f0}
+#view-meeting-calendar .calendar-agenda-head h2{margin:0;padding:0;border:0;font-size:15px;font-weight:700;color:#1e293b}
+#view-meeting-calendar .calendar-agenda-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;font-size:11.5px;color:#64748b}
+#view-meeting-calendar .calendar-date-chip{height:22px;min-height:22px;padding:0 8px;border:1px solid #bfdbfe;border-radius:999px;background:#eff6ff;color:#2563eb;font-size:11px;font-weight:600;cursor:pointer}
+#view-meeting-calendar .calendar-date-chip:hover{background:#dbeafe}
+#view-meeting-calendar [data-role="calendar-agenda"]{padding:10px;display:flex;flex-direction:column;gap:10px;max-height:660px;overflow-y:auto}
+#view-meeting-calendar .calendar-agenda-card{background:#fff;border:1px solid #dce4ef;border-radius:11px;padding:11px 12px;display:flex;flex-direction:column;gap:6px;transition:border-color .14s,box-shadow .14s}
+#view-meeting-calendar .calendar-agenda-card:hover{border-color:#cbd5e1;box-shadow:0 3px 10px rgba(15,23,42,.05)}
+#view-meeting-calendar .calendar-agenda-card[data-phase="TODAY"],
+#view-meeting-calendar .calendar-agenda-card[data-phase="ONGOING"]{border-color:#93c5fd;box-shadow:0 0 0 1px rgba(37,99,235,.1)}
+#view-meeting-calendar .calendar-agenda-card[data-phase="PAST"]{background:#fafbfd;border-color:#e6ebf2}
+#view-meeting-calendar .calendar-agenda-card[data-cancelled="true"]{opacity:.75;background:#f8fafc}
+#view-meeting-calendar .calendar-card-time-row{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#view-meeting-calendar .calendar-agenda-card .calendar-card-time-row time{color:#0f172a;font-size:12px;font-weight:600;line-height:1.4;font-variant-numeric:tabular-nums}
+#view-meeting-calendar .calendar-phase-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid #bfdbfe;background:#eff6ff;color:#2563eb}
+#view-meeting-calendar .calendar-phase-badge[data-phase="TODAY"],
+#view-meeting-calendar .calendar-phase-badge[data-phase="ONGOING"]{border-color:#a7f3d0;background:#ecfdf5;color:#059669}
+#view-meeting-calendar .calendar-phase-badge[data-phase="PAST"]{border-color:#e2e8f0;background:#f1f5f9;color:#64748b}
+#view-meeting-calendar .calendar-phase-badge[data-phase="CANCELLED"]{border-color:#fecaca;background:#fef2f2;color:#dc2626}
+#view-meeting-calendar .calendar-card-local{margin:0;color:#64748b;font-size:11px;line-height:1.4}
+#view-meeting-calendar .calendar-card-identity{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#view-meeting-calendar .calendar-agenda-card .calendar-card-identity h3{margin:0;font-size:14px;font-weight:700;color:#0f172a}
+#view-meeting-calendar .calendar-chip,
+#meetingCalendarDialog .calendar-chip{display:inline-flex;align-items:center;padding:1px 6px;border-radius:5px;background:#f1f5f9;color:#334155;font-size:11px;font-weight:500}
+#view-meeting-calendar .calendar-chip-stage,
+#meetingCalendarDialog .calendar-chip-stage{background:#eef2ff;color:#4338ca}
+#view-meeting-calendar .calendar-card-meta,
+#meetingCalendarDialog .calendar-card-meta{display:flex;align-items:center;flex-wrap:wrap;gap:3px 5px;font-size:11.5px;color:#64748b;overflow-wrap:anywhere}
+#view-meeting-calendar .calendar-meta-sep,
+#meetingCalendarDialog .calendar-meta-sep{color:#cbd5e1}
+#view-meeting-calendar .calendar-card-link{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border:1px solid #e2e8f0;border-radius:7px;background:#f8fafc;font-size:11.5px}
+#view-meeting-calendar .calendar-card-link.is-missing{border-color:#fde68a;background:#fffbeb;color:#92400e}
+#view-meeting-calendar .calendar-card-link-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#475569}
+#view-meeting-calendar .calendar-card-link.is-missing .calendar-card-link-label{color:#92400e;font-weight:500}
+#view-meeting-calendar .calendar-card-link-tools{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+#view-meeting-calendar .calendar-card-note{margin:0;padding:4px 8px;border-left:2px solid #cbd5e1;border-radius:0 5px 5px 0;background:#f8fafc;color:#475569;font-size:11.5px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#view-meeting-calendar .calendar-card-note.is-cancel{border-left-color:#f87171;background:#fef2f2;color:#991b1b}
+#view-meeting-calendar .calendar-card-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:6px;border-top:1px solid #edf2f7}
+#view-meeting-calendar .calendar-card-actions .calendar-mini-btn-ghost{margin-left:auto}
+#view-meeting-calendar .calendar-agenda-card .button.calendar-mini-btn,
+#view-meeting-calendar .calendar-list-card .button.calendar-mini-btn,
+#meetingCalendarDialog .button.calendar-mini-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;margin:0;height:25px;min-height:25px;padding:0 8px;border:1px solid #d5dfec;border-radius:6px;background:#fff;color:#334155;font-size:11.5px;font-weight:500;text-decoration:none;box-shadow:none;cursor:pointer}
+#view-meeting-calendar .calendar-agenda-card .button.calendar-mini-btn:hover,
+#view-meeting-calendar .calendar-list-card .button.calendar-mini-btn:hover,
+#meetingCalendarDialog .button.calendar-mini-btn:hover{background:#f1f5f9;border-color:#cbd5e1}
+#view-meeting-calendar .calendar-agenda-card .button.calendar-mini-btn-accent,
+#view-meeting-calendar .calendar-list-card .button.calendar-mini-btn-accent,
+#meetingCalendarDialog .button.calendar-mini-btn-accent{background:#eff6ff;border-color:#bfdbfe;color:#2563eb;font-weight:600}
+#view-meeting-calendar .calendar-agenda-card .button.calendar-mini-btn-accent:hover,
+#view-meeting-calendar .calendar-list-card .button.calendar-mini-btn-accent:hover,
+#meetingCalendarDialog .button.calendar-mini-btn-accent:hover{background:#dbeafe}
+#view-meeting-calendar .calendar-agenda-card .button.calendar-mini-btn-ghost,
+#view-meeting-calendar .calendar-list-card .button.calendar-mini-btn-ghost{border-color:transparent;background:transparent;color:#475569}
+#view-meeting-calendar .calendar-agenda-card .button.calendar-mini-btn-ghost:hover,
+#view-meeting-calendar .calendar-list-card .button.calendar-mini-btn-ghost:hover{background:#f1f5f9;color:#0f172a}
+#view-meeting-calendar .calendar-agenda-toggle{width:100%;padding:7px 10px;border:1px dashed #cbd5e1;border-radius:8px;background:#fff;color:#475569;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
+#view-meeting-calendar .calendar-agenda-toggle:hover{background:#f8fafc;color:#0f172a}
+#view-meeting-calendar .calendar-list-card{background:#fff;border:1px solid #dce4ef;border-radius:11px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+#view-meeting-calendar .calendar-list-card > .calendar-event{width:100%}
+#view-meeting-calendar .calendar-list-card > .calendar-meeting-link{align-self:flex-start;margin:0;padding:3px 9px;border:1px solid #bfdbfe;border-radius:6px;background:#eff6ff;color:#2563eb;font-size:12px;font-weight:600;text-decoration:none}
+#view-meeting-calendar .calendar-list-card > .calendar-meeting-link:hover{background:#dbeafe}
+#view-meeting-calendar .calendar-list-card-extra{display:flex;flex-direction:column;gap:6px}
+#meetingCalendarDialog .calendar-dialog-expert-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 11px;border:1px solid #e2e8f0;border-radius:9px;background:#f8fafc}
+#meetingCalendarDialog .calendar-dialog-expert-bar[hidden],
+#meetingCalendarDialog .calendar-dialog-link-tools[hidden]{display:none}
+#meetingCalendarDialog .calendar-dialog-expert-info{display:flex;flex-direction:column;gap:4px;min-width:0}
+#meetingCalendarDialog .calendar-dialog-expert-jumps{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+#meetingCalendarDialog .calendar-dialog-link-tools{margin:4px 0 6px}
+@media(max-width:1200px){#view-meeting-calendar .calendar-layout{grid-template-columns:minmax(0,1fr) 290px}}
+@media(max-width:900px){#view-meeting-calendar .calendar-layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){#view-meeting-calendar .calendar-search-input{width:100%}#view-meeting-calendar .calendar-agenda-card .button.calendar-mini-btn,#view-meeting-calendar .calendar-list-card .button.calendar-mini-btn{min-height:36px;height:auto}}

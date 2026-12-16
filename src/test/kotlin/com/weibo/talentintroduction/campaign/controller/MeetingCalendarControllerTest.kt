@@ -114,13 +114,38 @@ class MeetingCalendarControllerTest {
         val fields = objectMapper.readTree(body).fieldNames().asSequence().toSet()
         assertEquals(
             setOf(
-                "id", "contactId", "expertName", "expertEmail", "sourceMailRecordId",
+                "id", "contactId", "expertName", "expertEmail",
+                "expertCountry", "operatorStatus", "senderAccountCode",
+                "locationCountryCode", "locationCountryLabel", "locationZoneId", "locationZoneLabel",
+                "sourceMailRecordId",
                 "startUtc", "endUtc", "meetingLink", "note", "status", "cancelReason",
                 "createdAt", "updatedAt"
             ),
             fields,
             "不新增持久化的 source/hasSchedule/isCancelled/changed 字段"
         )
+    }
+
+    @Test
+    fun `event response enriches expert context and resolves single-zone default timezone`() {
+        val enriched = row().copy(
+            expertCountry = "IT",
+            operatorStatus = "INVITED",
+            senderAccountCode = "hr-eu-01",
+            locationCountryCode = "IT",
+            locationZoneId = null
+        )
+        Mockito.`when`(service.get(3L)).thenReturn(enriched)
+
+        mockMvc.perform(get("/api/meeting-calendar/events/3"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.expertCountry").value("IT"))
+            .andExpect(jsonPath("$.operatorStatus").value("INVITED"))
+            .andExpect(jsonPath("$.senderAccountCode").value("hr-eu-01"))
+            .andExpect(jsonPath("$.locationCountryCode").value("IT"))
+            .andExpect(jsonPath("$.locationCountryLabel").value("意大利"))
+            .andExpect(jsonPath("$.locationZoneId").value("Europe/Rome"))
+            .andExpect(jsonPath("$.locationZoneLabel").isNotEmpty)
     }
 
     @Test
