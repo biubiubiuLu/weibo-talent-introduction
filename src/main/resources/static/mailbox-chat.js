@@ -483,6 +483,36 @@
         return { salutation: !!salutation, signature: !!signature && !unsafeQuote, unsafeQuote };
     }
 
+    // 清除格式：把富文本正文清洗为标准纯文本段落（去除 NBSP/零宽字符/多余空行与所有 HTML 样式标签）。
+    function normalizeClearedPlainText(value) {
+        const text = value == null ? "" : String(value);
+        if (!text) return "";
+        const normalized = text
+            .replace(/\u00a0/g, " ")
+            .replace(/[\u200b\ufeff]/g, "")
+            .replace(/\r\n?/g, "\n");
+        let result = "";
+        let pendingBlankLine = false;
+        normalized.split("\n").forEach((rawLine) => {
+            const line = rawLine.replace(/[ \t]+$/g, "");
+            if (/^[ \t]*$/.test(line)) {
+                if (result) pendingBlankLine = true;
+                return;
+            }
+            if (result) result += pendingBlankLine ? "\n\n" : "\n";
+            result += line;
+            pendingBlankLine = false;
+        });
+        return result;
+    }
+
+    function plainTextToCleanManualHtml(value) {
+        const cleaned = normalizeClearedPlainText(value);
+        if (!cleaned) return "";
+        const rendered = cleaned.split(/\n\n+/).map((paragraph) => escapeText(paragraph).replace(/\n/g, "<br>"));
+        return `<div>${rendered.join("<br><br>")}</div>`;
+    }
+
     // 人工富文本换行规范化：普通换行保留，连续空行最多保留一行；与服务端保持一致。
     function normalizeManualTextLineBreaks(value) {
         const text = value == null ? "" : String(value);
@@ -1704,6 +1734,8 @@
             if (action("reload")) action("reload").hidden = !rec.conflict && !rec.sendUnconfirmed;
             if (action("continue")) action("continue").hidden = !rec.closed;
             if (action("discard")) action("discard").disabled = rec.sending || !!instance.manual.busy || loading || delayLocked(rec);
+            const clearFormatBtn = compose.querySelector('.mailbox-draft-status-row [data-action="mc-clear-format"]');
+            if (clearFormatBtn) clearFormatBtn.disabled = loading || rec.readOnly || delayLocked(rec) || (rec.sending && instance.meeting.sending) || !!instance.manual.busy;
             const inputs = manualInputs(compose);
             if (inputs) {
                 inputs.subjectInput.readOnly = loading || rec.readOnly || delayLocked(rec);
@@ -7229,6 +7261,7 @@
                         <button class="mc-text-button" type="button" data-action="mc-retry-draft" hidden>重试保存</button>
                         <button class="mc-text-button" type="button" data-action="mc-reload-draft" hidden>重新加载</button>
                         <button class="button" type="button" data-action="mc-continue-draft" hidden>继续编辑并保存</button>
+                        <button class="button" type="button" data-action="mc-clear-format">清除格式</button>
                         <button class="button danger" type="button" data-action="mc-discard-draft">放弃草稿</button>
                     </div>
                     <div class="mc-compose-footer">
@@ -10422,6 +10455,8 @@
                 composeEl.querySelectorAll(".mc-editor-tools .button").forEach((button) => {
                     button.disabled = sending;
                 });
+                const clearFormatBtn = composeEl.querySelector('.mailbox-draft-status-row [data-action="mc-clear-format"]');
+                if (clearFormatBtn) clearFormatBtn.disabled = sending;
                 // fast-p 07：发送期间当前目标的附件增删/下载一并禁用（其他专家不受影响）。
                 composeEl.querySelectorAll('[data-action="mc-remove-attachment"]').forEach((node) => {
                     node.disabled = sending;
@@ -11183,6 +11218,28 @@
             document.execCommand(command, false, null);
         }
 
+        function clearManualEditorFormat() {
+            const composeEl = manualComposeEl();
+            const inputs = manualInputs(composeEl);
+            if (!inputs || !inputs.editor) return;
+            const editor = inputs.editor;
+            if (editor.getAttribute && editor.getAttribute("contenteditable") === "false") return;
+            const rec = currentDraftRecord();
+            if (rec && (rec.readOnly || delayLocked(rec) || (rec.sending && instance.meeting.sending))) return;
+            if (instance.manual.busy) return;
+            const rawText = typeof editor.innerText === "string"
+                ? editor.innerText
+                : String(editor.textContent || "");
+            const cleanHtml = plainTextToCleanManualHtml(rawText);
+            if (editor.innerHTML === cleanHtml) {
+                hostShowStatus(cleanHtml ? "当前正文已是纯文本格式" : "当前正文为空", "ok");
+                return;
+            }
+            editor.innerHTML = cleanHtml;
+            handleManualComposeInput(editor);
+            hostShowStatus("已清除格式", "ok");
+        }
+
         // --------------------------------------------------------------
         // 事件（host 委托 + portal 委托；unmount 解绑）
         // --------------------------------------------------------------
@@ -11217,6 +11274,7 @@
             if (action === "mc-reload-draft") { reloadDraft(); return; }
             if (action === "mc-continue-draft") { continueDraft(); return; }
             if (action === "mc-discard-draft") { discardDraft(); return; }
+            if (action === "mc-clear-format") { clearManualEditorFormat(); return; }
             if (action === "mc-open-existing-draft") {
                 if (instance.existingTargetDraft) openServerDraft(instance.existingTargetDraft.id);
                 return;
@@ -12472,6 +12530,8 @@
 
     global.MailboxChat = Object.freeze({
         formatLastReplyTime,
+        normalizeClearedPlainText,
+        plainTextToCleanManualHtml,
         mount,
         unmount,
         isMounted,
