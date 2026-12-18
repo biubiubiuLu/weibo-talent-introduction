@@ -1003,6 +1003,7 @@
             // 02（I-3）：完成提示行状态（anchorKey=归零的那条 PROCESSED 来信）。
             completion: { anchorKey: null, kept: false, busy: false, pendingAnchorKey: null },
             tagOptions: { loading: false, loaded: false, failed: false, items: [] },
+            roleOptions: { loading: false, loaded: false, items: [] },
             initialOptions: { loading: false, loaded: false, items: [] },
             initialPicker: { open: false, seq: 0, query: "", items: [], loading: false, error: "", timer: null },
             list: { page: 0, total: 0, items: [], loading: false, error: "" },
@@ -2075,6 +2076,20 @@
                 label.appendChild(select);
                 fieldsRoot.insertBefore(label, insertAnchor);
             }
+            const sortSelect = fieldsRoot.querySelector("#mailboxFilterSort");
+            const sortLabel = sortSelect ? sortSelect.parentNode : null;
+            insertAnchor = sortLabel ? sortLabel.nextSibling : insertAnchor;
+            if (!delegated && !fieldsRoot.querySelector("#mailboxFilterBoundRole")) {
+                const label = docRoot().createElement("label");
+                label.setAttribute("class", "mc-field");
+                label.appendChild(docRoot().createTextNode("绑定角色"));
+                const select = docRoot().createElement("select");
+                select.setAttribute("id", "mailboxFilterBoundRole");
+                select.setAttribute("aria-label", "绑定角色");
+                label.appendChild(select);
+                fieldsRoot.insertBefore(label, insertAnchor);
+                renderBoundRoleSelectOptions();
+            }
             syncDirectionTagControl();
             // 账号/方向下拉的默认值（从真实节点读，不写死）
             const doc = docRoot();
@@ -2334,6 +2349,7 @@
             const filters = instance.filters || {};
             return FILTER_KEYS.filter((key) => String(filters[key] || "").trim() !== "").length
                 + (filters.expertScope ? 1 : 0)
+                + (filters.boundRole && filters.boundRole !== "ALL" ? 1 : 0)
                 + (filters.meetingFilter && filters.meetingFilter !== "ALL" ? 1 : 0)
                 + (filters.sortBy && filters.sortBy !== "DEFAULT" ? 1 : 0);
         }
@@ -2424,6 +2440,8 @@
             if (values.direction === "OUTBOUND") values.label = "";
             const scope = filterControl("mailboxFilterExpertScope");
             values.expertScope = scope && scope.value !== "ALL" ? String(scope.value || "") : "";
+            const boundRole = filterControl("mailboxFilterBoundRole");
+            values.boundRole = boundRole && boundRole.value !== "ALL" ? String(boundRole.value || "") : "";
             const meeting = filterControl("mailboxFilterMeeting");
             values.meetingFilter = meeting && meeting.value !== "ALL" ? String(meeting.value || "") : "";
             const sort = filterControl("mailboxFilterSort");
@@ -2439,6 +2457,8 @@
             });
             const scope = filterControl("mailboxFilterExpertScope");
             if (scope) scope.value = instance.filters.expertScope || "ALL";
+            const boundRole = filterControl("mailboxFilterBoundRole");
+            if (boundRole) boundRole.value = instance.filters.boundRole || "ALL";
             const meeting = filterControl("mailboxFilterMeeting");
             if (meeting) meeting.value = instance.filters.meetingFilter || "ALL";
             const sort = filterControl("mailboxFilterSort");
@@ -2455,6 +2475,7 @@
             instance.popoverOpen = open;
             if (open && popover) {
                 ensureTagOptionsLoaded();
+                ensureRoleOptionsLoaded();
             }
             if (!open && toggle && typeof toggle.focus === "function" && doc && open === false) {
                 // 焦点归还触发按钮（关闭路径各自处理焦点，避免与重开冲突）
@@ -2524,6 +2545,7 @@
                 if (value) next[key] = value;
             });
             if (values.expertScope) next.expertScope = values.expertScope;
+            if (values.boundRole) next.boundRole = values.boundRole;
             if (values.meetingFilter) next.meetingFilter = values.meetingFilter;
             if (values.sortBy) next.sortBy = values.sortBy;
             const prevAccount = String(instance.filters.accountCode || "");
@@ -2644,6 +2666,125 @@
         // 专家列表
         // --------------------------------------------------------------
 
+        function ensureRoleOptionsLoaded() {
+            if (delegated || instance.disposed) return;
+            if (instance.roleOptions.loaded || instance.roleOptions.loading) return;
+            instance.roleOptions.loading = true;
+            const loader = (typeof window !== "undefined" && window.ExpertRoleCatalog && typeof window.ExpertRoleCatalog.ensureLoaded === "function")
+                ? window.ExpertRoleCatalog.ensureLoaded()
+                : hostApi()("/api/expert-roles");
+            Promise.resolve(loader).then((data) => {
+                if (instance.disposed) return;
+                const items = Array.isArray(data) ? data.filter((r) => r && r.roleCode).map((r) => ({
+                    roleCode: String(r.roleCode),
+                    displayName: String(r.displayName || r.roleCode)
+                })) : [];
+                instance.roleOptions = { loading: false, loaded: true, items };
+                renderBoundRoleSelectOptions();
+                if (instance.selectedContactId) renderHeader();
+            }).catch(() => {
+                if (instance.disposed) return;
+                instance.roleOptions = { loading: false, loaded: false, items: [] };
+            });
+        }
+
+        function renderBoundRoleSelectOptions() {
+            const select = filterControl("mailboxFilterBoundRole");
+            if (!select) return;
+            const current = String(select.value || instance.filters.boundRole || "ALL");
+            const items = (instance.roleOptions && Array.isArray(instance.roleOptions.items)) ? instance.roleOptions.items : [];
+            const seen = new Set(["ALL", "UNASSIGNED"]);
+            const html = ['<option value="ALL">全部角色</option>', '<option value="UNASSIGNED">未绑定</option>'];
+            items.forEach((item) => {
+                if (!item || !item.roleCode || seen.has(item.roleCode)) return;
+                seen.add(item.roleCode);
+                html.push(`<option value="${escapeText(item.roleCode)}">${escapeText(item.displayName || item.roleCode)}</option>`);
+            });
+            if (current && !seen.has(current)) {
+                html.push(`<option value="${escapeText(current)}">${escapeText(current)}</option>`);
+            }
+            select.innerHTML = html.join("");
+            select.value = current || "ALL";
+        }
+
+        function boundRoleControlHtml(contactId, summary) {
+            const id = Number(contactId);
+            if (delegated || !(id > 0) || isUnmatchedChip()) return "";
+            const code = summary && summary.boundRoleCode ? String(summary.boundRoleCode) : "";
+            const label = summary && (summary.boundRoleName || summary.boundRoleCode)
+                ? String(summary.boundRoleName || summary.boundRoleCode)
+                : "";
+            if (!readAccessAdmin()) {
+                return label
+                    ? `<span class="mc-badge mc-role-badge" data-role="mc-header-role-badge">角色: ${escapeText(label)}</span>`
+                    : "";
+            }
+            const orcid = summary && summary.orcid ? String(summary.orcid) : "";
+            if (!orcid) return "";
+            const items = (instance.roleOptions && Array.isArray(instance.roleOptions.items)) ? instance.roleOptions.items : [];
+            const seen = new Set();
+            const opts = ['<option value="">角色: 未绑定</option>'];
+            items.forEach((item) => {
+                if (!item || !item.roleCode || seen.has(item.roleCode)) return;
+                seen.add(item.roleCode);
+                opts.push(`<option value="${escapeText(item.roleCode)}"${code === item.roleCode ? " selected" : ""}>角色: ${escapeText(item.displayName || item.roleCode)}</option>`);
+            });
+            if (code && !seen.has(code)) {
+                opts.push(`<option value="${escapeText(code)}" selected>角色: ${escapeText(label || code)}</option>`);
+            }
+            return `<select class="mc-role-select${code ? "" : " is-unbound"}" data-action="mc-set-bound-role" data-contact-id="${escapeText(id)}" data-orcid="${escapeText(orcid)}" aria-label="绑定专家角色">${opts.join("")}</select>`;
+        }
+
+        function setBoundRole(select) {
+            if (!select || !readAccessAdmin() || delegated || isUnmatchedChip()) return;
+            const contactId = Number(select.dataset ? select.dataset.contactId : NaN);
+            const orcid = String((select.dataset && select.dataset.orcid) || "").trim();
+            if (!Number.isFinite(contactId) || contactId <= 0 || !orcid) return;
+            const summary = findSummaryByContactId(contactId) || instance.selectedSummary;
+            const prevCode = summary && summary.boundRoleCode ? String(summary.boundRoleCode) : "";
+            const prevName = summary && summary.boundRoleName ? String(summary.boundRoleName) : null;
+            const nextCode = String(select.value || "").trim();
+            if (nextCode === prevCode) return;
+            select.disabled = true;
+            const updater = (typeof window !== "undefined" && window.ExpertRoleCatalog && typeof window.ExpertRoleCatalog.updateBinding === "function")
+                ? window.ExpertRoleCatalog.updateBinding(orcid, nextCode || null)
+                : hostApi()("/api/expert-roles/binding", {
+                    method: "PUT",
+                    body: JSON.stringify({ expertId: orcid, roleCode: nextCode || null })
+                });
+            Promise.resolve(updater).then((res) => {
+                if (instance.disposed) return;
+                const savedCode = res && res.roleCode ? String(res.roleCode) : null;
+                const savedName = res && res.roleDisplayName ? String(res.roleDisplayName) : savedCode;
+                (instance.list.items || []).forEach((row) => {
+                    if (Number(row.contactId) === contactId || (row.orcid && String(row.orcid).toUpperCase() === orcid.toUpperCase())) {
+                        row.boundRoleCode = savedCode;
+                        row.boundRoleName = savedName;
+                    }
+                });
+                if (instance.selectedSummary && Number(instance.selectedSummary.contactId) === contactId) {
+                    instance.selectedSummary.boundRoleCode = savedCode;
+                    instance.selectedSummary.boundRoleName = savedName;
+                }
+                renderExpertList();
+                renderHeader();
+                if (instance.filters && instance.filters.boundRole && instance.filters.boundRole !== "ALL") {
+                    loadList();
+                }
+                if (typeof showStatus === "function") {
+                    showStatus(savedCode ? `已绑定角色：${savedName || savedCode}` : "已解除角色绑定", "ok");
+                }
+            }).catch((err) => {
+                if (instance.disposed) return;
+                select.value = prevCode;
+                select.disabled = false;
+                select.classList.toggle("is-unbound", !prevCode);
+                if (typeof showStatus === "function") {
+                    showStatus((err && err.message) || "角色绑定更新失败", "error");
+                }
+            });
+        }
+
         function conversationsParams(page, chipOverride, sizeOverride) {
             const params = new URLSearchParams();
             params.set("page", String(page));
@@ -2660,6 +2801,7 @@
             if (chipValues.suspendedOnly) params.set("suspendedOnly", "true");
             if (instance.filters.expertScope && instance.filters.expertScope !== "ALL") params.set("expertScope", instance.filters.expertScope);
             const filters = instance.filters || {};
+            if (filters.boundRole && filters.boundRole !== "ALL") params.set("boundRole", filters.boundRole);
             if (filters.meetingFilter && filters.meetingFilter !== "ALL") params.set("meetingFilter", filters.meetingFilter);
             if (filters.sortBy && filters.sortBy !== "DEFAULT") params.set("sortBy", filters.sortBy);
             if (filters.accountCode) params.set("accountCode", filters.accountCode);
@@ -2797,6 +2939,7 @@
                         <span class="mc-person-heading"><strong title="${escapeText(cardName)}">${escapeText(cardName)}</strong>${errorIcon}${Number(item.reviewPendingCount) > 0 ? `<span class="mc-badge" data-tone="pending" data-role="review-pending-count">待审核 ${Number(item.reviewPendingCount)}</span>` : ""}</span>
                         ${typeof window !== "undefined" && window.ExpertMailSettings ? window.ExpertMailSettings.emailMarkup(item) : ""}
                         ${item.accessLevel === "FULL" ? '<span class="mc-badge mc-grant-badge">user1: 写</span>' : ""}
+                        ${!delegated && item.boundRoleCode ? `<span class="mc-badge mc-role-badge" data-role="mc-role-badge">角色: ${escapeText(item.boundRoleName || item.boundRoleCode)}</span>` : ""}
                         <small>${escapeText(accounts)}</small>
                         <small>${escapeText(latestLine)}</small>
                         ${lastReplyListMarkup(item)}
@@ -4399,6 +4542,10 @@
                 if (msgData && Object.prototype.hasOwnProperty.call(msgData, "currentIndexLevel")) {
                     instance.conversation.currentIndexLevel = msgData.currentIndexLevel ? String(msgData.currentIndexLevel) : "";
                 }
+                if (!delegated && msgData && Object.prototype.hasOwnProperty.call(msgData, "boundRoleCode") && instance.selectedSummary) {
+                    instance.selectedSummary.boundRoleCode = msgData.boundRoleCode || null;
+                    instance.selectedSummary.boundRoleName = msgData.boundRoleName || msgData.boundRoleCode || null;
+                }
                 if (msgData && typeof msgData.hasSentOutbound === "boolean") {
                     instance.conversation.hasSentOutbound = msgData.hasSentOutbound;
                     if (msgData.hasSentOutbound && instance.selectedSummary && !(Number(instance.selectedSummary.sentCount) > 0)) {
@@ -4537,6 +4684,7 @@
             const actions = head.querySelector(".mc-actions");
             if (actions) {
                 const suspendView = suspensionViewForContact(contactId, summary);
+                ensureRoleOptionsLoaded();
                 actions.innerHTML = `
                     ${suspensionDetailButtonHtml(contactId, suspendView)}
                     <button class="button" type="button" data-action="mc-open-materials" data-contact-id="${escapeText(contactId)}">材料 ${materialCount}</button>
@@ -4544,6 +4692,7 @@
                     <button class="button" type="button" data-action="mc-add-schedule">新增排期</button>
                     <button class="button" type="button" data-action="mc-edit-schedule">变更日期</button>
                     <button class="button danger" type="button" data-action="mc-cancel-schedule">取消排期</button>
+                    ${boundRoleControlHtml(contactId, selectedRow || summary)}
                     ${readAccessNodesHtml(contactId)}
                 `;
             }
@@ -12047,6 +12196,10 @@
             if (!target) return;
             if (target.getAttribute && target.getAttribute("data-action") === "mc-set-user1-access") {
                 setReadAccess(target);
+                return;
+            }
+            if (target.getAttribute && target.getAttribute("data-action") === "mc-set-bound-role") {
+                setBoundRole(target);
                 return;
             }
             if (target.dataset && target.dataset.role === "review-selection") {

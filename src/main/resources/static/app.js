@@ -9497,12 +9497,139 @@ function expertTypeActiveValues() {
         .map((c) => c.dataset.value);
 }
 
+let expertRoleOptionsPromise = null;
+let expertRoleOptionsLoaded = false;
+
+function normalizeExpertRoleOptions(items) {
+    if (!Array.isArray(items)) return [];
+    const seen = new Set();
+    const out = [];
+    items.forEach((item) => {
+        const code = item && item.roleCode != null ? String(item.roleCode).trim() : "";
+        if (!code || seen.has(code)) return;
+        seen.add(code);
+        out.push({
+            roleCode: code,
+            displayName: (item.displayName != null && String(item.displayName).trim()) ? String(item.displayName).trim() : code
+        });
+    });
+    return out;
+}
+
+function populateBoundRoleFilterSelect(select, options, opts = {}) {
+    if (!select) return;
+    const allValue = opts.allValue != null ? String(opts.allValue) : "";
+    const allLabel = opts.allLabel || "全部角色";
+    const current = String(select.value || allValue);
+    const items = normalizeExpertRoleOptions(options);
+    const html = [
+        `<option value="${escapeHtml(allValue)}">${escapeHtml(allLabel)}</option>`,
+        `<option value="UNASSIGNED">未绑定</option>`
+    ];
+    const seen = new Set([allValue, "UNASSIGNED"]);
+    items.forEach((item) => {
+        seen.add(item.roleCode);
+        html.push(`<option value="${escapeHtml(item.roleCode)}">${escapeHtml(item.displayName)}</option>`);
+    });
+    if (current && !seen.has(current)) {
+        html.push(`<option value="${escapeHtml(current)}">${escapeHtml(current)}</option>`);
+    }
+    select.innerHTML = html.join("");
+    select.value = current;
+}
+
+function syncBoundRoleFilterControls() {
+    const options = Array.isArray(state.expertRoleOptions) ? state.expertRoleOptions : [];
+    const contactSelect = $("#expertBoundRoleFilter");
+    if (contactSelect) {
+        populateBoundRoleFilterSelect(contactSelect, options, { allValue: "", allLabel: "全部角色" });
+    }
+    const calendarRoot = typeof meetingCalendarRootEl === "function" ? meetingCalendarRootEl() : null;
+    const calendarSelect = calendarRoot ? calendarRoot.querySelector('[data-role="calendar-role-filter"]') : null;
+    if (calendarSelect) {
+        const current = meetingCalendarState.boundRole || "ALL";
+        populateBoundRoleFilterSelect(calendarSelect, options, { allValue: "ALL", allLabel: "全部角色" });
+        calendarSelect.value = current;
+    }
+}
+
+async function loadExpertRoleOptions(force = false) {
+    if (typeof isMailReadOnlyMode === "function" && isMailReadOnlyMode()) return [];
+    if (!force && expertRoleOptionsLoaded && Array.isArray(state.expertRoleOptions)) {
+        syncBoundRoleFilterControls();
+        return state.expertRoleOptions;
+    }
+    if (!force && expertRoleOptionsPromise) return expertRoleOptionsPromise;
+    expertRoleOptionsPromise = api("/api/expert-roles").then((data) => {
+        state.expertRoleOptions = normalizeExpertRoleOptions(data);
+        expertRoleOptionsLoaded = true;
+        syncBoundRoleFilterControls();
+        return state.expertRoleOptions;
+    }).catch(() => {
+        expertRoleOptionsPromise = null;
+        return Array.isArray(state.expertRoleOptions) ? state.expertRoleOptions : [];
+    });
+    return expertRoleOptionsPromise;
+}
+
+function applyExpertRoleBindingLocally(detail) {
+    if (!detail) return;
+    const targetId = String(detail.expertId || detail.expertKey || "").trim().toUpperCase();
+    if (!targetId) return;
+    const nextCode = detail.roleCode ? String(detail.roleCode) : null;
+    const nextName = detail.roleDisplayName ? String(detail.roleDisplayName) : nextCode;
+    if (Array.isArray(state.contacts)) {
+        let changed = false;
+        state.contacts.forEach((c) => {
+            if (String(c.orcidId || "").trim().toUpperCase() === targetId) {
+                c.boundRoleCode = nextCode;
+                c.boundRoleName = nextName;
+                changed = true;
+            }
+        });
+        if (changed && typeof renderContactListItems === "function") {
+            renderContactListItems();
+        }
+    }
+}
+
+if (typeof window !== "undefined") {
+    window.ExpertRoleCatalog = {
+        getOptions: () => (Array.isArray(state.expertRoleOptions) ? state.expertRoleOptions : []),
+        ensureLoaded: (force = false) => loadExpertRoleOptions(force),
+        isAdminEditable: () => {
+            if (typeof isRestrictedAdminMode === "function" && isRestrictedAdminMode()) return false;
+            if (typeof isMailReadOnlyMode === "function" && isMailReadOnlyMode()) return false;
+            return !state.currentUser || state.currentUser === "admin";
+        },
+        updateBinding: async (expertId, roleCode) => {
+            const res = await api("/api/expert-roles/binding", {
+                method: "PUT",
+                body: JSON.stringify({ expertId: String(expertId || ""), roleCode: roleCode || null })
+            });
+            const detail = {
+                expertId: String(expertId || ""),
+                expertKey: (res && res.expertKey) || String(expertId || ""),
+                roleCode: (res && res.roleCode) || null,
+                roleDisplayName: (res && res.roleDisplayName) || null
+            };
+            applyExpertRoleBindingLocally(detail);
+            if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+                window.dispatchEvent(new CustomEvent("expert-role-binding-changed", { detail }));
+            }
+            return res;
+        }
+    };
+}
+
 async function loadContacts() {
+    if (typeof loadExpertRoleOptions === "function") loadExpertRoleOptions();
     const level = $("#expertIndexLevel").value;
     const size = Number($("#expertIndexSize").value || "50");
     const operatorStatus = $("#contactStatusFilter")?.value || "";
     const needsAttention = $("#contactNeedsAttentionFilter")?.value || "";
     const replyMode = $("#contactReplyModeFilter")?.value || "";
+    const boundRole = $("#expertBoundRoleFilter")?.value || "";
     const emailDomain = $("#expertEmailDomainFilter")?.value || "";
     const region = $("#expertRegionFilter")?.value || "";
     const discipline = $("#expertDisciplineFilter")?.value || "";
@@ -9614,6 +9741,7 @@ async function loadContacts() {
         if (operatorStatus) params.set("operatorStatus", operatorStatus);
         if (needsAttention) params.set("needsAttention", needsAttention);
         if (replyMode) params.set("replyMode", replyMode);
+        if (boundRole) params.set("boundRole", boundRole);
         // 07（I-1）：请求 06 的人物聚合分支，并由服务器在成员级执行邮箱域名筛选；
         // 未返回新分组模式的旧响应保持既有前端过滤/切片行为。
         params.set("groupDiscoveredPersons", "true");
@@ -9664,6 +9792,8 @@ async function loadContacts() {
             tags: c.tags || [],
             boundSenderAccountCode: c.boundSenderAccountCode || null,
             senderAccountChanged: c.senderAccountChanged === true,
+            boundRoleCode: c.boundRoleCode || null,
+            boundRoleName: c.boundRoleName || null,
             updatedAt: c.updatedAt || null,
             hIndex: null,
             citationCount: null,
@@ -9681,6 +9811,7 @@ async function loadContacts() {
         params.set("from", state.contactsPage * size);
         if (tag) params.set("tag", tag);
         if (operatorStatus) params.set("operatorStatus", operatorStatus);
+        if (boundRole) params.set("boundRole", boundRole);
         if (emailDomain) params.set("emailDomain", emailDomain);
         if (region) params.set("region", region);
         if (discipline) params.set("discipline", discipline);
@@ -9717,6 +9848,8 @@ async function loadContacts() {
             tags: e.tags || [],
             boundSenderAccountCode: e.boundSenderAccountCode || null,
             senderAccountChanged: e.senderAccountChanged === true,
+            boundRoleCode: e.boundRoleCode || null,
+            boundRoleName: e.boundRoleName || null,
             updatedAt: e.updatedAt || null,
             hIndex: e.hIndex ?? null,
             citationCount: e.citationCount ?? null,
@@ -9820,6 +9953,9 @@ function renderContactListItems() {
             ? `<span class="academic-badge academic-enriched" title="数据已补充 ${escapeHtml(contact.enrichedAt)}">已补充</span>`
             : "";
         const bindingText = `<span>账号：${escapeHtml(contact.boundSenderAccountCode || "未绑定")}</span>`;
+        const boundRoleBadge = contact.boundRoleCode
+            ? `<span class="expert-role-badge" data-role="expert-role-badge" title="绑定角色">角色：${escapeHtml(contact.boundRoleName || contact.boundRoleCode)}</span>`
+            : "";
         const senderChangedTag = contact.senderAccountChanged
             ? `<span class="expert-row-tags"><span class="expert-tag tag-sender-changed">发送账号已变更</span></span>`
             : "";
@@ -9850,10 +9986,11 @@ function renderContactListItems() {
                     </div>
                     ${badge(status, statusType)}
                 </div>
-                ${contact.employment || tagsHtml || hIndexBadge || enrichedBadge || bindingText || expertTypeChip ? `
+                ${contact.employment || tagsHtml || hIndexBadge || enrichedBadge || bindingText || boundRoleBadge || expertTypeChip ? `
                 <div class="expert-row-sub">
                     ${contact.employment ? `<span>${escapeHtml(contact.employment)}</span>` : ""}
                     ${bindingText}
+                    ${boundRoleBadge}
                     ${hIndexBadge}${enrichedBadge}${expertTypeChip}
                     ${tagsHtml ? `<span class="expert-row-tags">${tagsHtml}</span>` : ""}
                     ${senderChangedTag}
@@ -20553,6 +20690,7 @@ function bindEvents() {
             $("#contactStatusFilter").value !== "",
             $("#contactNeedsAttentionFilter").value !== "",
             $("#contactReplyModeFilter").value !== "",
+            ($("#expertBoundRoleFilter")?.value || "") !== "",
             $("#expertTagFilter").value !== "",
             $("#expertEmailDomainFilter")?.value !== "",
             $("#expertRegionFilter")?.value !== "",
@@ -20584,7 +20722,7 @@ function bindEvents() {
     });
     bindContactQuickSearch(updateFilterBadge);
     ["expertIndexLevel", "expertIndexSize", "contactNeedsAttentionFilter", "contactReplyModeFilter",
-        "contactStatusFilter", "expertTagFilter", "expertSortBy", "expertEmailDomainFilter",
+        "expertBoundRoleFilter", "contactStatusFilter", "expertTagFilter", "expertSortBy", "expertEmailDomainFilter",
         "expertRegionFilter", "expertDisciplineFilter", "expertHIndexMinFilter", "expertCitationMinFilter",
         "expertRecentYearsFilter"].forEach((id) => {
         $(`#${id}`).addEventListener("change", reloadContactsFromStart);
@@ -20856,6 +20994,8 @@ function initExpertGateFilter(reloadContactsFromStart) {
         if (needsAttention || replyMode) return null; // DB 路径无 ES 门禁计数
         const operatorStatus = $("#contactStatusFilter")?.value || "";
         if (operatorStatus) params.set("operatorStatus", operatorStatus);
+        const boundRole = $("#expertBoundRoleFilter")?.value || "";
+        if (boundRole) params.set("boundRole", boundRole);
         const tag = $("#expertTagFilter")?.value || "";
         if (tag) params.set("tag", tag);
         const emailDomain = $("#expertEmailDomainFilter")?.value || "";
@@ -23499,6 +23639,7 @@ function resetAllContactFilters() {
         contactStatusFilter: "",
         contactNeedsAttentionFilter: "",
         contactReplyModeFilter: "",
+        expertBoundRoleFilter: "",
         expertTagFilter: "",
         expertEmailDomainFilter: "",
         expertRegionFilter: "",
@@ -26571,6 +26712,8 @@ var BATCH_EMAIL_VERIFICATION_ERROR_LABELS = {
     EMAIL_VERIFY_RATE_LIMITED: "验证服务限流",
     EMAIL_VERIFY_TIMEOUT: "验证服务超时",
     EMAIL_VERIFY_INCOMPLETE: "验证服务未返回结果",
+    EMAIL_VERIFY_COOLDOWN: "近期验证未完成，冷却暂缓",
+    EMAIL_VERIFY_DOMAIN_DEFERRED: "同域名连续未完成，本批暂缓",
     EMAIL_VERIFY_BAD_RESPONSE: "验证服务返回非法响应",
     EMAIL_VERIFY_SERVICE_ERROR: "验证服务故障"
 };
@@ -27230,6 +27373,7 @@ const meetingCalendarState = {
     viewMode: "month",      // effective "month" | "list"
     viewPreference: null,   // explicit in-memory choice; null follows the viewport
     showCancelled: false,
+    boundRole: "ALL",       // "ALL" | "UNASSIGNED" | roleCode
     query: "",              // 关键字筛选（姓名 / 邮箱 / 国家 / 备注 / 发件账号）
     timeFilter: "ALL",      // "ALL" | "UPCOMING" | "TODAY" | "PAST"
     selectedDate: null,     // "YYYY-MM-DD"：点击日期格筛选当日，null 表示整月
@@ -27321,6 +27465,7 @@ async function meetingCalendarFetchEvents(query) {
         params.set("from", query.from);
         params.set("to", query.to);
         params.set("showCancelled", query.showCancelled ? "true" : "false");
+        if (query.boundRole && query.boundRole !== "ALL") params.set("boundRole", query.boundRole);
         params.set("limit", String(MEETING_CALENDAR_PAGE_LIMIT));
         if (cursor) params.set("cursor", cursor);
         const data = await api(`/api/meeting-calendar/events?${params.toString()}`);
@@ -27497,6 +27642,7 @@ const MEETING_CALENDAR_CHROME_HTML =
     + '</div></div>'
     + '<div class="calendar-filter-bar"><div class="calendar-filter-main">'
     + '<input class="calendar-search-input" type="search" data-role="calendar-search" placeholder="搜专家姓名 / 邮箱 / 国家 / 备注" aria-label="搜索排期">'
+    + '<select class="calendar-role-select" data-role="calendar-role-filter" aria-label="按绑定角色筛选"><option value="ALL">全部角色</option><option value="UNASSIGNED">未绑定</option></select>'
     + '<div class="calendar-phase-pills" data-role="phase-filters" role="group" aria-label="按时间筛选">'
     + '<button class="calendar-pill" type="button" data-calendar-action="filter-phase" data-phase="ALL" aria-pressed="true">全部</button>'
     + '<button class="calendar-pill" type="button" data-calendar-action="filter-phase" data-phase="UPCOMING" aria-pressed="false">待召开</button>'
@@ -27771,7 +27917,10 @@ function meetingCalendarEventTooltip(event, now) {
     const name = meetingCalendarEventExpertLabel(event);
     const country = meetingCalendarCountryText(event);
     const stage = meetingCalendarStageText(event);
-    lines.push([name, country, stage].filter(Boolean).join(" · "));
+    const roleLabel = event && (event.boundRoleName || event.boundRoleCode)
+        ? String(event.boundRoleName || event.boundRoleCode).trim()
+        : "";
+    lines.push([name, roleLabel ? `角色:${roleLabel}` : "", country, stage].filter(Boolean).join(" · "));
     const range = meetingCalendarEventTimeText(event, "list");
     const duration = meetingCalendarDurationText(event);
     if (range) lines.push(`${range}${duration ? `（${duration}）` : ""} · ${meetingCalendarPhaseLabel(phase, event, now)}`);
@@ -27804,6 +27953,23 @@ function meetingCalendarFillEventButton(button, event, mode) {
     if (timeEl) timeEl.textContent = meetingCalendarEventTimeText(event, mode);
     const strongEl = button.querySelector("strong");
     if (strongEl) strongEl.textContent = meetingCalendarEventExpertLabel(event);
+    const roleLabel = event && (event.boundRoleName || event.boundRoleCode)
+        ? String(event.boundRoleName || event.boundRoleCode).trim()
+        : "";
+    const existingRoleEl = button.querySelector ? button.querySelector('[data-role="event-role"]') : null;
+    if (roleLabel && strongEl && typeof document !== "undefined" && typeof document.createElement === "function") {
+        let roleEl = existingRoleEl;
+        if (!roleEl) {
+            roleEl = document.createElement("span");
+            roleEl.className = "calendar-event-role";
+            roleEl.setAttribute("data-role", "event-role");
+            if (typeof strongEl.before === "function") strongEl.before(roleEl);
+            else if (strongEl.parentNode) strongEl.parentNode.insertBefore(roleEl, strongEl);
+        }
+        roleEl.textContent = roleLabel;
+    } else if (existingRoleEl && existingRoleEl.parentNode) {
+        existingRoleEl.parentNode.removeChild(existingRoleEl);
+    }
     const statusEl = button.querySelector('[data-role="event-status"]');
     if (statusEl) {
         if (cancelled) statusEl.textContent = "已取消";
@@ -27939,6 +28105,16 @@ function meetingCalendarBuildCardContent(card, event, options) {
         chip.className = "calendar-chip calendar-chip-stage";
         chip.textContent = stage;
         identity.appendChild(chip);
+    }
+    const roleLabel = event && (event.boundRoleName || event.boundRoleCode)
+        ? String(event.boundRoleName || event.boundRoleCode).trim()
+        : "";
+    if (roleLabel) {
+        const roleChip = document.createElement("span");
+        roleChip.className = "calendar-chip calendar-chip-role";
+        roleChip.setAttribute("data-role", "event-role-badge");
+        roleChip.textContent = `角色：${roleLabel}`;
+        identity.appendChild(roleChip);
     }
     if (identity.childNodes.length > 0) card.appendChild(identity);
 
@@ -28115,6 +28291,17 @@ function meetingCalendarSyncFilterControls(root) {
     if (searchInput && searchInput.value !== (meetingCalendarState.query || "")) {
         searchInput.value = meetingCalendarState.query || "";
     }
+    const roleSelect = root.querySelector('[data-role="calendar-role-filter"]');
+    if (roleSelect) {
+        const currentRole = meetingCalendarState.boundRole || "ALL";
+        const options = (typeof state !== "undefined" && state && Array.isArray(state.expertRoleOptions))
+            ? state.expertRoleOptions
+            : [];
+        if (typeof populateBoundRoleFilterSelect === "function") {
+            populateBoundRoleFilterSelect(roleSelect, options, { allValue: "ALL", allLabel: "全部角色" });
+        }
+        roleSelect.value = currentRole;
+    }
     if (typeof root.querySelectorAll === "function") {
         root.querySelectorAll('[data-calendar-action="filter-phase"]').forEach((btn) => {
             btn.setAttribute("aria-pressed", btn.getAttribute("data-phase") === (meetingCalendarState.timeFilter || "ALL") ? "true" : "false");
@@ -28174,7 +28361,7 @@ function renderMeetingCalendarOverview(root, monthEvents, agendaEvents) {
         agenda.innerHTML = '<p class="calendar-agenda-empty"></p>';
         agenda.querySelector("p").textContent = meetingCalendarState.loading ? "排期加载中…"
             : meetingCalendarState.error ? "排期加载失败，请刷新重试"
-            : (meetingCalendarState.selectedDate || meetingCalendarState.query || meetingCalendarState.timeFilter !== "ALL")
+            : (meetingCalendarState.selectedDate || meetingCalendarState.query || meetingCalendarState.timeFilter !== "ALL" || (meetingCalendarState.boundRole && meetingCalendarState.boundRole !== "ALL"))
                 ? "当前筛选条件下暂无会议安排"
                 : "本月暂无会议安排";
         return;
@@ -28260,6 +28447,7 @@ async function loadMeetingCalendar() {
     const root = meetingCalendarRootEl();
     if (!root) return;
     ensureMeetingCalendarBound();
+    if (typeof loadExpertRoleOptions === "function") loadExpertRoleOptions();
     meetingCalendarState.seq += 1;
     const mySeq = meetingCalendarState.seq;
     meetingCalendarState.loading = true;
@@ -28270,7 +28458,8 @@ async function loadMeetingCalendar() {
         const items = await meetingCalendarFetchEvents({
             from: range.from,
             to: range.to,
-            showCancelled: !!meetingCalendarState.showCancelled
+            showCancelled: !!meetingCalendarState.showCancelled,
+            boundRole: meetingCalendarState.boundRole || "ALL"
         });
         if (meetingCalendarState.seq !== mySeq) return;   // I-3：旧回包不得覆盖新筛选/新月份
         meetingCalendarState.events = items;
@@ -28400,6 +28589,16 @@ function renderMeetingCalendarDialogExtras() {
                 chip.className = "calendar-chip calendar-chip-stage";
                 chip.textContent = stage;
                 badges.appendChild(chip);
+            }
+            const roleLabel = event && (event.boundRoleName || event.boundRoleCode)
+                ? String(event.boundRoleName || event.boundRoleCode).trim()
+                : "";
+            if (roleLabel) {
+                const roleChip = document.createElement("span");
+                roleChip.className = "calendar-chip calendar-chip-role";
+                roleChip.setAttribute("data-role", "event-role-badge");
+                roleChip.textContent = `角色：${roleLabel}`;
+                badges.appendChild(roleChip);
             }
             if (badges.childNodes.length > 0) info.appendChild(badges);
             const meta = document.createElement("div");
@@ -28930,6 +29129,11 @@ function onMeetingCalendarChange(event) {
     if (!target || typeof target.getAttribute !== "function") return;
     if (target.getAttribute("data-role") === "show-cancelled") {
         meetingCalendarState.showCancelled = !!target.checked;
+        loadMeetingCalendar();
+        return;
+    }
+    if (target.getAttribute("data-role") === "calendar-role-filter") {
+        meetingCalendarState.boundRole = String(target.value || "ALL");
         loadMeetingCalendar();
     }
 }

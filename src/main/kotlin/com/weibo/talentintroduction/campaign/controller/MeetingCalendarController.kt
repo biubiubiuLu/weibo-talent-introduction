@@ -55,8 +55,9 @@ class MeetingCalendarController @Autowired constructor(
         @RequestParam(required = false) contactId: Long?,
         @RequestParam(defaultValue = "false") showCancelled: Boolean,
         @RequestParam(defaultValue = "100") limit: Int,
-        @RequestParam(required = false) cursor: String?
-    ): MeetingCalendarPageResponse = service.list(from, to, contactId, showCancelled, limit, cursor).let { page ->
+        @RequestParam(required = false) cursor: String?,
+        @RequestParam(required = false) boundRole: String? = null
+    ): MeetingCalendarPageResponse = service.list(from, to, contactId, showCancelled, limit, cursor, boundRole).let { page ->
         MeetingCalendarPageResponse(page.items.map(::response), page.nextCursor)
     }
 
@@ -119,7 +120,9 @@ class MeetingCalendarController @Autowired constructor(
             status = row.event.status,
             cancelReason = row.event.cancelReason,
             createdAt = row.event.createdAt.toString(),
-            updatedAt = row.event.updatedAt.toString()
+            updatedAt = row.event.updatedAt.toString(),
+            boundRoleCode = row.boundRoleCode,
+            boundRoleName = row.boundRoleName
         )
     }
 }
@@ -184,5 +187,7 @@ data class MeetingCalendarEventResponse(
     val status: String,
     val cancelReason: String?,
     val createdAt: String,
-    val updatedAt: String
+    val updatedAt: String,
+    val boundRoleCode: String? = null,
+    val boundRoleName: String? = null
 )

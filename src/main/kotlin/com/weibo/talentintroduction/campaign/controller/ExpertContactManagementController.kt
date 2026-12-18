@@ -33,6 +33,9 @@ import com.weibo.talentintroduction.mail.service.SenderAccountBindingService
 import com.weibo.talentintroduction.campaign.service.AutoReplySummary
 import com.weibo.talentintroduction.campaign.service.BulkAutoReplyResult
 import com.weibo.talentintroduction.discovery.service.DiscoveryPersonQueryService
+import com.weibo.talentintroduction.expert.domain.BoundRoleFilter
+import com.weibo.talentintroduction.expert.service.ExpertIdNormalizer
+import com.weibo.talentintroduction.expert.service.ExpertRoleBindingService
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -55,7 +58,8 @@ class ExpertContactManagementController(
     private val senderAccountBindingService: SenderAccountBindingService,
     private val expertMaterialService: ExpertMaterialService,
     // 06：人物聚合分支的只读关系解析服务；默认 null 保持既有直接构造测试不变，分支内 requireNotNull 兜底。
-    private val personQueryService: DiscoveryPersonQueryService? = null
+    private val personQueryService: DiscoveryPersonQueryService? = null,
+    private val expertRoleBindingService: ExpertRoleBindingService? = null
 ) {
     @GetMapping
     fun listContacts(
@@ -68,15 +72,32 @@ class ExpertContactManagementController(
         // 06：可选人物聚合分支；默认 false 保持旧客户端契约逐字不变。
         @RequestParam(required = false, defaultValue = "false") groupDiscoveredPersons: Boolean = false,
         // 仅在 groupDiscoveredPersons=true 时于成员级生效的邮箱域名条件（旧分支不读该参数）。
-        @RequestParam(required = false) emailDomain: String? = null
+        @RequestParam(required = false) emailDomain: String? = null,
+        @RequestParam(required = false) boundRole: String? = null
     ): ExpertContactListResponse {
         val normalizedReplyMode = replyMode?.takeIf { it == "AUTO" || it == "MANUAL" }
-        val contacts = service.listContacts(
+        val rawContacts = service.listContacts(
             campaignId, status, operatorStatus, needsAttention, normalizedReplyMode, followUpMarked
         )
+        val roleFilter = ExpertRoleBindingService.parseFilter(boundRole)
+        val allRoleMap = expertRoleBindingService
+            ?.findByExpertKeys(rawContacts.map { it.orcidId })
+            .orEmpty()
+        val contacts = when (roleFilter) {
+            BoundRoleFilter.All -> rawContacts
+            BoundRoleFilter.Unassigned -> rawContacts.filter {
+                allRoleMap[ExpertIdNormalizer.normalize(it.orcidId)] == null
+            }
+            is BoundRoleFilter.Role -> rawContacts.filter {
+                allRoleMap[ExpertIdNormalizer.normalize(it.orcidId)]?.roleCode == roleFilter.roleCode
+            }
+        }
         if (!groupDiscoveredPersons) {
             return ExpertContactListResponse(
-                contacts = contacts.map { it.toResponse() },
+                contacts = contacts.map { c ->
+                    val binding = allRoleMap[ExpertIdNormalizer.normalize(c.orcidId)]
+                    c.toResponse(boundRoleCode = binding?.roleCode, boundRoleName = binding?.roleDisplayName)
+                },
                 totalCount = contacts.size.toLong()
             )
         }
@@ -109,7 +130,10 @@ class ExpertContactManagementController(
                 )
             }
         return ExpertContactListResponse(
-            contacts = members.map { it.toResponse() },
+            contacts = members.map { c ->
+                val binding = allRoleMap[ExpertIdNormalizer.normalize(c.orcidId)]
+                c.toResponse(boundRoleCode = binding?.roleCode, boundRoleName = binding?.roleDisplayName)
+            },
             totalCount = grouped.size.toLong(),
             groupDiscoveredPersons = true,
             groupedPersons = grouped
@@ -538,7 +562,9 @@ data class ExpertContactResponse(
     val latestManualReviewReasonType: String? = null,
     val updatedAt: String? = null,
     val boundSenderAccountCode: String? = null,
-    val senderAccountChanged: Boolean = false
+    val senderAccountChanged: Boolean = false,
+    val boundRoleCode: String? = null,
+    val boundRoleName: String? = null
 )
 
 data class MailRecordResponse(
@@ -626,7 +652,11 @@ private fun MeetingSchedule.toResponse(): MeetingScheduleResponse =
         updatedAt = updatedAt?.toString()
     )
 
-private fun ExpertContact.toResponse(latestManualReviewReasonType: String? = null): ExpertContactResponse =
+private fun ExpertContact.toResponse(
+    latestManualReviewReasonType: String? = null,
+    boundRoleCode: String? = null,
+    boundRoleName: String? = null
+): ExpertContactResponse =
     ExpertContactResponse(
         id = id,
         campaignId = campaignId,
@@ -648,7 +678,9 @@ private fun ExpertContact.toResponse(latestManualReviewReasonType: String? = nul
         latestManualReviewReasonType = latestManualReviewReasonType,
         updatedAt = updatedAt?.toString(),
         boundSenderAccountCode = boundSenderAccountCode,
-        senderAccountChanged = senderAccountChanged
+        senderAccountChanged = senderAccountChanged,
+        boundRoleCode = boundRoleCode,
+        boundRoleName = boundRoleName
     )
 
 private fun MailRecord.toResponse(): MailRecordResponse =

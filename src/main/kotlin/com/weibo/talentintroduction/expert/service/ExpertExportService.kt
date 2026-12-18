@@ -93,7 +93,8 @@ class ExpertExportService(
     @Qualifier("expertMaterialQueryService")
     private val expertMaterialService: ExpertMaterialService,
     private val objectMapper: ObjectMapper,
-    private val templateOverrideService: ExpertTemplateOverrideService? = null
+    private val templateOverrideService: ExpertTemplateOverrideService? = null,
+    private val expertRoleBindingService: ExpertRoleBindingService? = null
 ) {
     private val log = LoggerFactory.getLogger(ExpertExportService::class.java)
 
@@ -111,11 +112,13 @@ class ExpertExportService(
         discipline: String?,
         expertTypes: List<String>,
         needsAttention: Boolean?,
-        replyMode: String?
+        replyMode: String?,
+        boundRole: String? = null
     ): MatchingExpertsSelectionResult {
+        val roleFilter = ExpertRoleBindingService.parseFilter(boundRole)
         if (needsAttention != null || !replyMode.isNullOrBlank()) {
             val normalizedReplyMode = replyMode?.takeIf { it == "AUTO" || it == "MANUAL" }
-            val contacts = expertContactManagementService.listContacts(
+            val rawContacts = expertContactManagementService.listContacts(
                 null,
                 null,
                 operatorStatus?.takeIf { it.isNotBlank() },
@@ -123,6 +126,19 @@ class ExpertExportService(
                 normalizedReplyMode,
                 null
             )
+            val roleMap = when (roleFilter) {
+                com.weibo.talentintroduction.expert.domain.BoundRoleFilter.All -> emptyMap()
+                else -> expertRoleBindingService?.findByExpertKeys(rawContacts.map { it.orcidId }).orEmpty()
+            }
+            val contacts = when (roleFilter) {
+                com.weibo.talentintroduction.expert.domain.BoundRoleFilter.All -> rawContacts
+                com.weibo.talentintroduction.expert.domain.BoundRoleFilter.Unassigned -> rawContacts.filter {
+                    roleMap[ExpertIdNormalizer.normalize(it.orcidId)] == null
+                }
+                is com.weibo.talentintroduction.expert.domain.BoundRoleFilter.Role -> rawContacts.filter {
+                    roleMap[ExpertIdNormalizer.normalize(it.orcidId)]?.roleCode == roleFilter.roleCode
+                }
+            }
             val domain = emailDomain?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
             val members = if (domain == null) {
                 contacts
@@ -154,6 +170,21 @@ class ExpertExportService(
             )
         }
 
+        val includeOrcidIds = when (roleFilter) {
+            is com.weibo.talentintroduction.expert.domain.BoundRoleFilter.Role -> {
+                val keys = expertRoleBindingService?.findExpertKeysByRole(roleFilter.roleCode).orEmpty()
+                if (keys.isEmpty()) return MatchingExpertsSelectionResult(0L, emptyList())
+                ExpertRoleBindingService.expandEsOrcidVariants(keys)
+            }
+            else -> null
+        }
+        val excludeOrcidIds = when (roleFilter) {
+            com.weibo.talentintroduction.expert.domain.BoundRoleFilter.Unassigned -> {
+                val keys = expertRoleBindingService?.findAllBoundExpertKeys().orEmpty()
+                ExpertRoleBindingService.expandEsOrcidVariants(keys)
+            }
+            else -> null
+        }
         val firstPage = personQueryService.searchPersons(
             level,
             SELECTION_PAGE_SIZE,
@@ -168,7 +199,9 @@ class ExpertExportService(
             recentYears,
             hasField,
             discipline,
-            expertTypes
+            expertTypes,
+            includeOrcidIds,
+            excludeOrcidIds
         )
         if (firstPage.totalHits > MAX_EXPORT_SELECTION) {
             throw ExportInvalidRequestException("当前筛选结果共 ${firstPage.totalHits} 位专家，超过单次全选上限 $MAX_EXPORT_SELECTION，请缩小筛选范围")
@@ -190,7 +223,9 @@ class ExpertExportService(
                 recentYears,
                 hasField,
                 discipline,
-                expertTypes
+                expertTypes,
+                includeOrcidIds,
+                excludeOrcidIds
             )
             if (nextPage.experts.isEmpty()) break
             collected += nextPage.experts

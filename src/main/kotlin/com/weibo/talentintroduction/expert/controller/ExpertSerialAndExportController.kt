@@ -88,7 +88,8 @@ class ExpertSerialAndExportController(
         @RequestParam(required = false) discipline: String? = null,
         @RequestParam(required = false) expertType: List<String>? = null,
         @RequestParam(required = false) needsAttention: Boolean? = null,
-        @RequestParam(required = false) replyMode: String? = null
+        @RequestParam(required = false) replyMode: String? = null,
+        @RequestParam(required = false) boundRole: String? = null
     ): MatchingExpertsSelectionResult =
         exportService.listMatchingExpertsForSelection(
             level,
@@ -104,7 +105,8 @@ class ExpertSerialAndExportController(
             discipline,
             expertType.orEmpty(),
             needsAttention,
-            replyMode
+            replyMode,
+            boundRole
         )
 
     @PostMapping("/export/excel/preflight")

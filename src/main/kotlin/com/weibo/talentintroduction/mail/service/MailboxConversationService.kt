@@ -5,8 +5,11 @@ import com.weibo.talentintroduction.auth.config.MailReadOnlyPolicy
 import com.weibo.talentintroduction.campaign.domain.ExpertContact
 import com.weibo.talentintroduction.campaign.repository.ExpertContactRepository
 import com.weibo.talentintroduction.document.service.ExpertMaterialService
+import com.weibo.talentintroduction.expert.domain.BoundRoleFilter
 import com.weibo.talentintroduction.expert.domain.ExpertIndexLevel
 import com.weibo.talentintroduction.expert.domain.ExpertProfile
+import com.weibo.talentintroduction.expert.service.ExpertIdNormalizer
+import com.weibo.talentintroduction.expert.service.ExpertRoleBindingService
 import com.weibo.talentintroduction.expert.service.ExpertSearchService
 import com.weibo.talentintroduction.mail.controller.ConversationCalendarAttachment
 import com.weibo.talentintroduction.mail.controller.ConversationItemResponse
@@ -61,7 +64,8 @@ class MailboxConversationService(
     private val reviewDraftRepository: com.weibo.talentintroduction.mail.repository.MailReviewDraftRepository? = null,
     private val outboundAttachmentService: OutboundAttachmentService? = null,
     private val manualReplyAttempts: ManualReplySendAttemptService? = null,
-    private val emailAliases: com.weibo.talentintroduction.campaign.repository.ExpertEmailAliasRepository? = null
+    private val emailAliases: com.weibo.talentintroduction.campaign.repository.ExpertEmailAliasRepository? = null,
+    private val expertRoleBindingService: ExpertRoleBindingService? = null
 ) {
     fun currentAccess(contactId: Long, username: String?): ExpertMailAccessLevel {
         require(contactId > 0)
@@ -136,7 +140,8 @@ class MailboxConversationService(
         projection: ConversationProjection = ConversationProjection.FULL,
         staleFollowUpOnly: Boolean = false,
         meetingFilter: String = "ALL",
-        sortBy: String = "DEFAULT"
+        sortBy: String = "DEFAULT",
+        boundRole: String? = null
     ): ConversationListResponse {
         val reader = MailReadOnlyPolicy.isReader(username)
         require(accessLevel in setOf("ALL", "READ", "FULL")) { "非法 accessLevel" }
@@ -145,6 +150,11 @@ class MailboxConversationService(
         require(normalizedMeetingFilter in setOf("ALL", "HAS_MEETING", "NO_MEETING")) { "非法 meetingFilter" }
         val normalizedSortBy = sortBy.trim().uppercase().ifEmpty { "DEFAULT" }
         require(normalizedSortBy in setOf("DEFAULT", "MEETING_TIME_DESC", "MEETING_TIME_ASC")) { "非法 sortBy" }
+        val normalizedBoundRole = when (val parsedRole = ExpertRoleBindingService.parseFilter(boundRole)) {
+            BoundRoleFilter.All -> ExpertRoleBindingService.FILTER_ALL
+            BoundRoleFilter.Unassigned -> ExpertRoleBindingService.FILTER_UNASSIGNED
+            is BoundRoleFilter.Role -> parsedRole.roleCode
+        }
         if (expertScope != "ALL") MailReadOnlyPolicy.requireAdmin(username)
         if (reader && reviewPendingOnly) {
             throw MailReadAccessDeniedException(
@@ -200,7 +210,8 @@ class MailboxConversationService(
             staleFollowUpOnly = staleFollowUpOnly,
             staleFollowUpCutoff = if (staleFollowUpOnly) LocalDateTime.now().minusDays(MailboxConversationRepository.STALE_FOLLOW_UP_DAYS) else null,
             meetingFilter = normalizedMeetingFilter,
-            sortBy = normalizedSortBy
+            sortBy = normalizedSortBy,
+            boundRole = normalizedBoundRole
         )
         val sessionUser = MailReadOnlyPolicy.workspaceOwnerOf(username)
         // Toolbar counts ignore mutually exclusive chips, including an empty chip result/page.
@@ -236,6 +247,8 @@ class MailboxConversationService(
         val suspensionStates = repository.suspensionStatesByContacts(sessionUser, contactIds)
         val reviewPendingCounts = if (reader) emptyMap() else
             repository.reviewPendingCountsByContacts(contactIds, activeCodes, accountCode)
+        val boundRolesByKey = if (reader) emptyMap() else
+            expertRoleBindingService?.findByExpertKeys(rows.map { it.orcidId }).orEmpty()
 
         val sharedContacts = if (reader) expertContactRepository.findAllById(contactIds).associateBy { it.id } else emptyMap()
         val adminStates = if (reader) repository.suspensionStatesByContacts("admin", contactIds) else emptyMap()
@@ -298,7 +311,9 @@ class MailboxConversationService(
                 accessLevel = accessLevels.getValue(row.expertContactId),
                 ownDrafts = ownDrafts[row.expertContactId].orEmpty(),
                 holdType = suspensionStates[row.expertContactId]?.holdType,
-                awaitingReply = suspensionStates[row.expertContactId]?.awaitingReply ?: false
+                awaitingReply = suspensionStates[row.expertContactId]?.awaitingReply ?: false,
+                boundRoleCode = boundRolesByKey[ExpertIdNormalizer.normalize(row.orcidId)]?.roleCode,
+                boundRoleName = boundRolesByKey[ExpertIdNormalizer.normalize(row.orcidId)]?.roleDisplayName
             )
         }
         return ConversationListResponse(items, total, pageIndex, pageSize, reviewPendingTotal, filterCounts)
@@ -335,6 +350,9 @@ class MailboxConversationService(
         val activeCodes = activeAccountCodes()
         val presence = if (reader) null else repository.contactAnchorPresence(contactId, activeCodes)
         val boundSenderAccountCode = if (reader) null else contact.boundSenderAccountCode
+        val boundRole = if (reader) null else expertRoleBindingService
+            ?.findByExpertKeys(listOf(contact.orcidId))
+            ?.get(ExpertIdNormalizer.normalize(contact.orcidId))
         val pageLimit = limit.coerceIn(1, MAX_MESSAGE_LIMIT)
         if (activeCodes.isEmpty() || (accountCode != null && accountCode !in activeCodes)) {
             return ConversationMessageListResponse(
@@ -342,7 +360,9 @@ class MailboxConversationService(
                 boundSenderAccountCode = boundSenderAccountCode,
                 hasSentOutbound = presence?.hasSentOutbound ?: false,
                 hasInbound = presence?.hasInbound ?: false,
-                currentIndexLevel = if (reader) null else contact.currentIndexLevel
+                currentIndexLevel = if (reader) null else contact.currentIndexLevel,
+                boundRoleCode = boundRole?.roleCode,
+                boundRoleName = boundRole?.roleDisplayName
             )
         }
         val before = decodeKeyset(beforeCursor, contactId, accountCode)
@@ -456,7 +476,9 @@ class MailboxConversationService(
             boundSenderAccountCode = boundSenderAccountCode,
             hasSentOutbound = presence?.hasSentOutbound ?: false,
             hasInbound = presence?.hasInbound ?: false,
-            currentIndexLevel = if (reader) null else contact.currentIndexLevel
+            currentIndexLevel = if (reader) null else contact.currentIndexLevel,
+            boundRoleCode = boundRole?.roleCode,
+            boundRoleName = boundRole?.roleDisplayName
         )
     }
 

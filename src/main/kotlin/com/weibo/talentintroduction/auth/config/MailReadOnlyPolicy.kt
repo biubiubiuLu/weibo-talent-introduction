@@ -11,6 +11,7 @@ import com.weibo.talentintroduction.document.controller.ExpertMeetingRecordContr
 import com.weibo.talentintroduction.document.controller.ExpertMeetingVideoController
 import com.weibo.talentintroduction.expert.controller.ExpertIndexController
 import com.weibo.talentintroduction.expert.controller.ExpertManualProfileController
+import com.weibo.talentintroduction.expert.controller.ExpertRoleController
 import com.weibo.talentintroduction.expert.controller.ExpertSerialAndExportController
 import com.weibo.talentintroduction.expert.controller.ExpertTemplateOverrideController
 import com.weibo.talentintroduction.mail.controller.CalendarAttachmentController
@@ -141,6 +142,7 @@ object MailReadOnlyPolicy {
         AllowedHandler("GET", ExpertIndexController::class.java, "getPerson"),
         AllowedHandler("GET", ExpertIndexController::class.java, "getTemplateVariables"),
         AllowedHandler("GET", ExpertIndexController::class.java, "getExpertProfile"),
+        AllowedHandler("GET", ExpertRoleController::class.java, "listRoles"),
         AllowedHandler("GET", ExpertManualProfileController::class.java, "get"),
         AllowedHandler("PATCH", ExpertManualProfileController::class.java, "patch"),
         AllowedHandler("POST", ExpertSerialAndExportController::class.java, "batchQuerySerialNumbers"),

@@ -96,15 +96,25 @@ class DiscoveryPersonQueryService(
         recentYears: Int? = null,
         hasField: List<String>? = null,
         discipline: String? = null,
-        expertTypes: List<String> = emptyList()
+        expertTypes: List<String> = emptyList(),
+        includeOrcidIds: List<String>? = null,
+        excludeOrcidIds: List<String>? = null
     ): PersonSearchResult {
         require(size in 1..1000) { "size must be between 1 and 1000" }
         require(from >= 0) { "from must be >= 0" }
+        if (includeOrcidIds != null && includeOrcidIds.isEmpty()) {
+            return PersonSearchResult(emptyList(), 0L)
+        }
 
-        val filters = expertSearchService.expertFilters(
+        val baseFilters = expertSearchService.expertFilters(
             tag, operatorStatus, emailDomain, region,
             hIndexMin, citationCountMin, recentYears, hasField, discipline, expertTypes
         )
+        val filters = if (includeOrcidIds != null || !excludeOrcidIds.isNullOrEmpty()) {
+            baseFilters + expertSearchService.orcidFilterClauses(includeOrcidIds, excludeOrcidIds)
+        } else {
+            baseFilters
+        }
         // 默认关闭：逐档案口径（与 04 引入前一致），不做任何人物归并。
         if (!featureGate.enabled) {
             val total = expertSearchService.countExpertsComplete(level, filters)

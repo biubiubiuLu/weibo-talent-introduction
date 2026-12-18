@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.stereotype.Repository
 import com.weibo.talentintroduction.auth.config.MailReadOnlyPolicy
+import com.weibo.talentintroduction.expert.service.ExpertRoleBindingService
 import com.weibo.talentintroduction.mail.service.MailSenderAccountService
 import com.weibo.talentintroduction.mail.service.MailboxHoldType
 import com.weibo.talentintroduction.mail.service.MailboxProgressStatus
@@ -108,7 +109,8 @@ class MailboxConversationRepository(
         val staleFollowUpOnly: Boolean = false,
         val staleFollowUpCutoff: LocalDateTime? = null,
         val meetingFilter: String = "ALL",
-        val sortBy: String = "DEFAULT"
+        val sortBy: String = "DEFAULT",
+        val boundRole: String = ExpertRoleBindingService.FILTER_ALL
     )
 
     data class ConversationSummarySqlRow(
@@ -960,6 +962,20 @@ class MailboxConversationRepository(
         if (filter.accessLevel != "ALL") {
             clauses += "EXISTS (SELECT 1 FROM expert_mail_read_access a WHERE a.expert_contact_id=ec.id AND a.username='user1' AND a.access_level=:accessLevel)"
         }
+        if (filter.boundRole == ExpertRoleBindingService.FILTER_UNASSIGNED) {
+            clauses += """
+                NOT EXISTS (
+                    SELECT 1 FROM expert_role_binding rb_filter
+                     WHERE rb_filter.expert_key = ec.orcid_id)
+            """.trimIndent()
+        } else if (filter.boundRole != ExpertRoleBindingService.FILTER_ALL) {
+            clauses += """
+                EXISTS (
+                    SELECT 1 FROM expert_role_binding rb_filter
+                     WHERE rb_filter.expert_key = ec.orcid_id
+                       AND rb_filter.role_code = :boundRole)
+            """.trimIndent()
+        }
         if (filter.draftsOnly) {
             clauses += "EXISTS (SELECT 1 FROM (${ownDraftRows()}) own_draft WHERE own_draft.expert_contact_id=ec.id)"
         }
@@ -1148,6 +1164,7 @@ class MailboxConversationRepository(
         MapSqlParameterSource()
             .addValue("username", username)
             .addValue("accessLevel", filter.accessLevel)
+            .addValue("boundRole", filter.boundRole)
             .addValue("accountCodes", filter.accountCodes)
             .addValue("accountCode", filter.accountCode)
             .addValue("q", filter.q?.takeIf { it.isNotBlank() })

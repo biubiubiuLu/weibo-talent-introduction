@@ -22,5 +22,6 @@ enum class OperatorActionType(val summary: String) {
     CHANGE_SENDER_ACCOUNT("变更发送账号"),
     MIGRATE_SENDER_ACCOUNT("迁移发送账号"),
     CLEAR_SENDER_CHANGE_MARK("清除发送账号变更标记"),
-    EDIT_EXPERT_SERIAL_NUMBER("编辑专家序号")
+    EDIT_EXPERT_SERIAL_NUMBER("编辑专家序号"),
+    BIND_EXPERT_ROLE("绑定专家角色")
 }

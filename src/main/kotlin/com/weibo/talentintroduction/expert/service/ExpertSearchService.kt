@@ -1414,6 +1414,28 @@ class ExpertSearchService(
             hIndexMin, citationCountMin, recentYears, hasField, discipline, expertTypes
         )
 
+    fun orcidFilterClauses(
+        includeOrcidIds: List<String>? = null,
+        excludeOrcidIds: List<String>? = null
+    ): List<Map<String, Any>> {
+        val clauses = mutableListOf<Map<String, Any>>()
+        if (includeOrcidIds != null) {
+            clauses.add(mapOf("terms" to mapOf("orcidId" to includeOrcidIds)))
+        }
+        if (!excludeOrcidIds.isNullOrEmpty()) {
+            clauses.add(
+                mapOf(
+                    "bool" to mapOf(
+                        "must_not" to listOf(
+                            mapOf("terms" to mapOf("orcidId" to excludeOrcidIds))
+                        )
+                    )
+                )
+            )
+        }
+        return clauses
+    }
+
     /**
      * 06：按显示排序读取前缀，并保留 ES 排序键 [ExpertHitWithSort.sort]，供跨分区归并使用。
      * 既有 [searchExpertsFiltered] 的返回/行为不变。

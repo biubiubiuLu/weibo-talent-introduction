@@ -315,6 +315,7 @@ function initContactDetailsLayout() {
   const operatorStatus=document.getElementById('contactStatusFilter')?.value||'';
   const needsAttention=document.getElementById('contactNeedsAttentionFilter')?.value||'';
   const replyMode=document.getElementById('contactReplyModeFilter')?.value||'';
+  const boundRole=document.getElementById('expertBoundRoleFilter')?.value||'';
   const emailDomain=document.getElementById('expertEmailDomainFilter')?.value||'';
   const region=document.getElementById('expertRegionFilter')?.value||'';
   const discipline=document.getElementById('expertDisciplineFilter')?.value||'';
@@ -330,6 +331,7 @@ function initContactDetailsLayout() {
   if(operatorStatus)params.set('operatorStatus',operatorStatus);
   if(needsAttention)params.set('needsAttention',needsAttention);
   if(replyMode)params.set('replyMode',replyMode);
+  if(boundRole)params.set('boundRole',boundRole);
   if(emailDomain)params.set('emailDomain',emailDomain);
   if(!(needsAttention||replyMode)){
    if(tag)params.set('tag',tag);
@@ -848,8 +850,111 @@ function initContactDetailsLayout() {
     renderDetailSerialBar(session,session.serialCode||null);
    });
   }
+  mountDetailRoleControl(session,detailScope,headerInfo);
   return session;
  };
+
+ function findCachedExpertRole(session){
+  const list=(typeof state==='object'&&Array.isArray(state?.contacts))?state.contacts:[];
+  const row=list.find(c=>String(c.orcidId||'')===String(session.expertId||'')||(session.contactId&&String(c.contactId??c.id)===String(session.contactId)));
+  if(!row)return {roleCode:null,roleName:null};
+  return {roleCode:row.boundRoleCode||null,roleName:row.boundRoleName||row.boundRoleCode||null};
+ }
+
+ function populateDetailRoleSelect(select,options,currentCode,currentName){
+  if(!select)return;
+  const items=Array.isArray(options)?options:[];
+  const opts=['<option value="">未绑定</option>'];
+  const seen=new Set();
+  items.forEach(item=>{
+   if(!item||!item.roleCode||seen.has(item.roleCode))return;
+   seen.add(item.roleCode);
+   opts.push(`<option value="${escapeHtml(item.roleCode)}">${escapeHtml(item.displayName||item.roleCode)}</option>`);
+  });
+  if(currentCode&&!seen.has(currentCode)){
+   opts.push(`<option value="${escapeHtml(currentCode)}">${escapeHtml(currentName||currentCode)}</option>`);
+  }
+  select.innerHTML=opts.join('');
+  select.value=currentCode||'';
+ }
+
+ function mountDetailRoleControl(session,detailScope,headerInfo){
+  if(!session||!session.expertId||!detailScope)return;
+  if(detailScope.querySelector('[data-role="fp-role-bar"]'))return;
+  const catalog=typeof window!=='undefined'?window.ExpertRoleCatalog:null;
+  const initial=findCachedExpertRole(session);
+  session.boundRoleCode=initial.roleCode;
+  session.boundRoleName=initial.roleName;
+  const canEdit=catalog&&typeof catalog.isAdminEditable==='function'
+   ?catalog.isAdminEditable()
+   :!(typeof window!=='undefined'&&typeof window.isRestrictedAdminMode==='function'&&window.isRestrictedAdminMode());
+  let node;
+  if(canEdit){
+   node=document.createElement('label');
+   node.className='fp-role-inline'+(initial.roleCode?'':' is-unbound');
+   node.setAttribute('data-role','fp-role-bar');
+   node.innerHTML='<span>角色</span><select class="fp-role-select" data-role="fp-role-select" aria-label="绑定专家角色"><option value="">未绑定</option></select>';
+   const select=node.querySelector('[data-role="fp-role-select"]');
+   const syncOptions=opts=>{
+    if(session.isStale())return;
+    populateDetailRoleSelect(select,opts,session.boundRoleCode,session.boundRoleName);
+    node.classList.toggle('is-unbound',!session.boundRoleCode);
+   };
+   syncOptions(catalog&&typeof catalog.getOptions==='function'?catalog.getOptions():[]);
+   if(catalog&&typeof catalog.ensureLoaded==='function'){
+    catalog.ensureLoaded().then(syncOptions).catch(()=>{});
+   }
+   select.addEventListener('change',async()=>{
+    const prevCode=session.boundRoleCode||'';
+    const prevName=session.boundRoleName||null;
+    const nextCode=String(select.value||'').trim();
+    select.disabled=true;
+    try{
+     const res=catalog&&typeof catalog.updateBinding==='function'
+      ?await catalog.updateBinding(session.expertId,nextCode||null)
+      :await api('/api/expert-roles/binding',{method:'PUT',body:JSON.stringify({expertId:session.expertId,roleCode:nextCode||null})});
+     if(session.isStale())return;
+     session.boundRoleCode=res&&res.roleCode?res.roleCode:null;
+     session.boundRoleName=res&&res.roleDisplayName?res.roleDisplayName:session.boundRoleCode;
+     node.classList.toggle('is-unbound',!session.boundRoleCode);
+     select.value=session.boundRoleCode||'';
+     showStatus(session.boundRoleCode?`已绑定角色：${session.boundRoleName||session.boundRoleCode}`:'已解除角色绑定','ok');
+    }catch(err){
+     if(!session.isStale()){
+      session.boundRoleCode=prevCode||null;
+      session.boundRoleName=prevName;
+      select.value=prevCode;
+      node.classList.toggle('is-unbound',!prevCode);
+     }
+     showStatus((err&&err.message)||'角色绑定更新失败','error');
+    }finally{
+     if(!session.isStale())select.disabled=false;
+    }
+   });
+  }else{
+   node=document.createElement('span');
+   node.className='fp-role-readonly'+(initial.roleCode?'':' is-unbound');
+   node.setAttribute('data-role','fp-role-bar');
+   node.textContent=initial.roleCode?`角色：${initial.roleName||initial.roleCode}`:'角色：未绑定';
+  }
+  const h2=headerInfo?.querySelector('h2');
+  if(headerInfo&&h2){
+   let nameRow=headerInfo.querySelector('.fp-name-row');
+   if(!nameRow&&h2.parentNode){
+    nameRow=document.createElement('div');
+    nameRow.className='fp-name-row';
+    h2.parentNode.insertBefore(nameRow,h2);
+    nameRow.appendChild(h2);
+   }
+   if(nameRow)nameRow.appendChild(node);
+  }else{
+   const profileSec=session.host?.querySelector('.fp-profile');
+   if(profileSec){
+    const nav=profileSec.querySelector('.ec-nav');
+    if(nav)nav.after(node);else profileSec.prepend(node);
+   }
+  }
+ }
 
  async function downloadExportFile(url,payload,fallbackName){
   const prefix=typeof contextPath==='string'?contextPath:'';

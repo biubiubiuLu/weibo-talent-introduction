@@ -3,6 +3,8 @@ package com.weibo.talentintroduction.campaign.service
 import com.weibo.talentintroduction.campaign.domain.MeetingCalendarEvent
 import com.weibo.talentintroduction.campaign.domain.MeetingCalendarInput
 import com.weibo.talentintroduction.campaign.repository.MeetingCalendarEventRepository
+import com.weibo.talentintroduction.expert.domain.BoundRoleFilter
+import com.weibo.talentintroduction.expert.service.ExpertRoleBindingService
 import com.weibo.talentintroduction.mail.domain.MailRecord
 import com.weibo.talentintroduction.mail.service.CalendarAttachmentCodec
 import org.springframework.dao.DataIntegrityViolationException
@@ -114,7 +116,8 @@ class MeetingCalendarService(
         contactId: Long?,
         showCancelled: Boolean,
         limit: Int,
-        cursor: String?
+        cursor: String?,
+        boundRole: String? = null
     ): Page {
         require(limit in 1..200) { "limit must be between 1 and 200" }
         require(contactId == null || contactId > 0) { "contactId must be positive" }
@@ -130,18 +133,36 @@ class MeetingCalendarService(
             }
         }
 
+        val normalizedBoundRole = when (val parsedRole = ExpertRoleBindingService.parseFilter(boundRole)) {
+            BoundRoleFilter.All -> ExpertRoleBindingService.FILTER_ALL
+            BoundRoleFilter.Unassigned -> ExpertRoleBindingService.FILTER_UNASSIGNED
+            is BoundRoleFilter.Role -> parsedRole.roleCode
+        }
         val decoded = cursor?.let { decodeCursor(it) }
-        val filter = CursorFilter(fromInstant, toInstant, contactId, showCancelled)
+        val filter = CursorFilter(fromInstant, toInstant, contactId, showCancelled, normalizedBoundRole)
         if (decoded != null) require(decoded.filter == filter) { "cursor does not match filters" }
-        val rows = repository.list(
-            fromUtc = fromInstant?.toUtcLocalDateTime(),
-            toUtc = toInstant?.toUtcLocalDateTime(),
-            contactId = contactId,
-            showCancelled = showCancelled,
-            afterStartsAtUtc = decoded?.startsAtUtc?.toUtcLocalDateTime(),
-            afterId = decoded?.id,
-            limit = limit + 1
-        )
+        val rows = if (normalizedBoundRole == ExpertRoleBindingService.FILTER_ALL) {
+            repository.list(
+                fromUtc = fromInstant?.toUtcLocalDateTime(),
+                toUtc = toInstant?.toUtcLocalDateTime(),
+                contactId = contactId,
+                showCancelled = showCancelled,
+                afterStartsAtUtc = decoded?.startsAtUtc?.toUtcLocalDateTime(),
+                afterId = decoded?.id,
+                limit = limit + 1
+            )
+        } else {
+            repository.listByRole(
+                fromUtc = fromInstant?.toUtcLocalDateTime(),
+                toUtc = toInstant?.toUtcLocalDateTime(),
+                contactId = contactId,
+                showCancelled = showCancelled,
+                afterStartsAtUtc = decoded?.startsAtUtc?.toUtcLocalDateTime(),
+                afterId = decoded?.id,
+                limit = limit + 1,
+                boundRole = normalizedBoundRole
+            )
+        }
         val hasMore = rows.size > limit
         val pageItems = if (hasMore) rows.dropLast(1) else rows
         val next = if (hasMore) {
@@ -271,15 +292,27 @@ class MeetingCalendarService(
     }
 
     private data class CursorFilter(
-        val from: Instant?, val to: Instant?, val contactId: Long?, val showCancelled: Boolean
+        val from: Instant?,
+        val to: Instant?,
+        val contactId: Long?,
+        val showCancelled: Boolean,
+        val boundRole: String = ExpertRoleBindingService.FILTER_ALL
     )
     private data class Cursor(val filter: CursorFilter, val startsAtUtc: Instant, val id: Long)
 
     private fun encodeCursor(filter: CursorFilter, startsAtUtc: Instant, id: Long): String {
-        val raw = listOf(
-            "1", filter.from?.toString().orEmpty(), filter.to?.toString().orEmpty(),
-            filter.contactId?.toString().orEmpty(), filter.showCancelled.toString(), startsAtUtc.toString(), id.toString()
-        ).joinToString("|")
+        val raw = if (filter.boundRole == ExpertRoleBindingService.FILTER_ALL) {
+            listOf(
+                "1", filter.from?.toString().orEmpty(), filter.to?.toString().orEmpty(),
+                filter.contactId?.toString().orEmpty(), filter.showCancelled.toString(), startsAtUtc.toString(), id.toString()
+            ).joinToString("|")
+        } else {
+            listOf(
+                "2", filter.from?.toString().orEmpty(), filter.to?.toString().orEmpty(),
+                filter.contactId?.toString().orEmpty(), filter.showCancelled.toString(), filter.boundRole,
+                startsAtUtc.toString(), id.toString()
+            ).joinToString("|")
+        }
         return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray(Charsets.UTF_8))
     }
 
@@ -289,13 +322,32 @@ class MeetingCalendarService(
         } catch (ex: Exception) {
             throw IllegalArgumentException("invalid cursor")
         }
-        require(parts.size == 7 && parts[0] == "1") { "invalid cursor" }
         return try {
-            Cursor(
-                CursorFilter(parts[1].takeIf { it.isNotEmpty() }?.let(::parseInstant), parts[2].takeIf { it.isNotEmpty() }?.let(::parseInstant),
-                    parts[3].takeIf { it.isNotEmpty() }?.toLong(), parts[4].toBooleanStrict()),
-                parseInstant(parts[5]), parts[6].toLong()
-            )
+            when {
+                parts.size == 7 && parts[0] == "1" -> Cursor(
+                    CursorFilter(
+                        parts[1].takeIf { it.isNotEmpty() }?.let(::parseInstant),
+                        parts[2].takeIf { it.isNotEmpty() }?.let(::parseInstant),
+                        parts[3].takeIf { it.isNotEmpty() }?.toLong(),
+                        parts[4].toBooleanStrict(),
+                        ExpertRoleBindingService.FILTER_ALL
+                    ),
+                    parseInstant(parts[5]),
+                    parts[6].toLong()
+                )
+                parts.size == 8 && parts[0] == "2" -> Cursor(
+                    CursorFilter(
+                        parts[1].takeIf { it.isNotEmpty() }?.let(::parseInstant),
+                        parts[2].takeIf { it.isNotEmpty() }?.let(::parseInstant),
+                        parts[3].takeIf { it.isNotEmpty() }?.toLong(),
+                        parts[4].toBooleanStrict(),
+                        parts[5].ifEmpty { ExpertRoleBindingService.FILTER_ALL }
+                    ),
+                    parseInstant(parts[6]),
+                    parts[7].toLong()
+                )
+                else -> throw IllegalArgumentException("invalid cursor")
+            }
         } catch (ex: Exception) {
             throw IllegalArgumentException("invalid cursor")
         }

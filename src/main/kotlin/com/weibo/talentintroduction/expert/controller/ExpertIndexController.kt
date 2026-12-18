@@ -9,6 +9,7 @@ import com.weibo.talentintroduction.campaign.repository.ExpertContactRepository
 import com.weibo.talentintroduction.campaign.service.OperatorStatusReconcileService
 import com.weibo.talentintroduction.discovery.service.DiscoveryPersonDetail
 import com.weibo.talentintroduction.discovery.service.DiscoveryPersonQueryService
+import com.weibo.talentintroduction.expert.domain.BoundRoleFilter
 import com.weibo.talentintroduction.expert.domain.ExpertIndexLevel
 import com.weibo.talentintroduction.expert.domain.ExpertProfile
 import com.weibo.talentintroduction.expert.domain.PromotionScanResult
@@ -22,6 +23,7 @@ import com.weibo.talentintroduction.expert.service.EmailDomainCount
 import com.weibo.talentintroduction.expert.service.RegionCount
 import com.weibo.talentintroduction.expert.service.TagCount
 import com.weibo.talentintroduction.expert.service.ExpertIdNormalizer
+import com.weibo.talentintroduction.expert.service.ExpertRoleBindingService
 import com.weibo.talentintroduction.expert.service.ExpertSearchService
 import com.weibo.talentintroduction.mail.service.IntroductionMailComposer
 import com.weibo.talentintroduction.mail.service.TemplateVariableItem
@@ -58,7 +60,8 @@ class ExpertIndexController(
     // 加默认值后无需改动该未授权测试文件。端点内 requireNotNull 兜底（生产必非空）。
     private val operatorStatusReconcileService: OperatorStatusReconcileService? = null,
     // 06：人物口径只读查询服务（列表/计数/聚合与人物详情）。尾部可空默认，端点内 requireNotNull 兜底。
-    private val personQueryService: DiscoveryPersonQueryService? = null
+    private val personQueryService: DiscoveryPersonQueryService? = null,
+    private val expertRoleBindingService: ExpertRoleBindingService? = null
 ) {
     @GetMapping
     fun listExperts(
@@ -75,8 +78,25 @@ class ExpertIndexController(
         @RequestParam(required = false) recentYears: Int? = null,
         @RequestParam(required = false) hasField: List<String>? = null,
         @RequestParam(required = false) discipline: String? = null,
-        @RequestParam(required = false) expertType: List<String>? = null
+        @RequestParam(required = false) expertType: List<String>? = null,
+        @RequestParam(required = false) boundRole: String? = null
     ): ExpertListResponse {
+        val roleFilter = ExpertRoleBindingService.parseFilter(boundRole)
+        val includeOrcidIds = when (roleFilter) {
+            is BoundRoleFilter.Role -> {
+                val keys = expertRoleBindingService?.findExpertKeysByRole(roleFilter.roleCode).orEmpty()
+                if (keys.isEmpty()) return ExpertListResponse(emptyList(), 0L)
+                ExpertRoleBindingService.expandEsOrcidVariants(keys)
+            }
+            else -> null
+        }
+        val excludeOrcidIds = when (roleFilter) {
+            is BoundRoleFilter.Unassigned -> {
+                val keys = expertRoleBindingService?.findAllBoundExpertKeys().orEmpty()
+                ExpertRoleBindingService.expandEsOrcidVariants(keys)
+            }
+            else -> null
+        }
         val result = requirePersonQuery().searchPersons(
             level = level,
             size = size,
@@ -91,17 +111,22 @@ class ExpertIndexController(
             recentYears = recentYears,
             hasField = hasField,
             discipline = discipline,
-            expertTypes = expertType.orEmpty()
+            expertTypes = expertType.orEmpty(),
+            includeOrcidIds = includeOrcidIds,
+            excludeOrcidIds = excludeOrcidIds
         )
         val orcidIds = result.experts.map { it.profile.orcidId }.filter { it.isNotBlank() }
         val contactMap = if (orcidIds.isEmpty()) emptyMap() else expertContactRepository
             .findByOrcidIdIn(orcidIds)
             .groupBy { ExpertIdNormalizer.normalize(it.orcidId) }
             .mapValues { (_, contacts) -> contacts.maxByOrNull { it.updatedAt ?: java.time.LocalDateTime.MIN } }
+        val roleMap = if (orcidIds.isEmpty()) emptyMap() else expertRoleBindingService?.findByExpertKeys(orcidIds).orEmpty()
 
         val experts = result.experts.map { entry ->
             val expert = entry.profile
-            val contact = contactMap[ExpertIdNormalizer.normalize(expert.orcidId)]
+            val normalizedKey = ExpertIdNormalizer.normalize(expert.orcidId)
+            val contact = contactMap[normalizedKey]
+            val roleBinding = roleMap[normalizedKey]
             ExpertIndexResponse.from(
                 expert = expert,
                 level = level,
@@ -112,7 +137,9 @@ class ExpertIndexController(
                 boundSenderAccountCode = contact?.boundSenderAccountCode,
                 senderAccountChanged = contact?.senderAccountChanged ?: false,
                 operatorStatus = contact?.operatorStatus ?: expert.operatorStatus ?: "NOT_CONTACTED",
-                memberCount = entry.memberCount
+                memberCount = entry.memberCount,
+                boundRoleCode = roleBinding?.roleCode,
+                boundRoleName = roleBinding?.roleDisplayName
             )
         }
         return ExpertListResponse(experts = experts, totalHits = result.totalHits)
@@ -468,7 +495,9 @@ data class ExpertIndexResponse(
     val enrichedAt: String? = null,
     val expertType: String? = null,
     val expertProductionScore: Int? = null,
-    val expertResearchScore: Int? = null
+    val expertResearchScore: Int? = null,
+    val boundRoleCode: String? = null,
+    val boundRoleName: String? = null
 ) {
     companion object {
         fun from(
@@ -481,7 +510,9 @@ data class ExpertIndexResponse(
             boundSenderAccountCode: String? = null,
             senderAccountChanged: Boolean = false,
             operatorStatus: String? = null,
-            memberCount: Int = 1
+            memberCount: Int = 1,
+            boundRoleCode: String? = null,
+            boundRoleName: String? = null
         ): ExpertIndexResponse =
             ExpertIndexResponse(
                 indexLevel = level.name,
@@ -519,7 +550,9 @@ data class ExpertIndexResponse(
                 enrichedAt = expert.enrichedAt,
                 expertType = expert.expertClassification?.type?.name,
                 expertProductionScore = expert.expertClassification?.productionScore,
-                expertResearchScore = expert.expertClassification?.researchScore
+                expertResearchScore = expert.expertClassification?.researchScore,
+                boundRoleCode = boundRoleCode,
+                boundRoleName = boundRoleName
             )
     }
 }

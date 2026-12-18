@@ -109,7 +109,9 @@ data class ConversationItemResponse(
     val delayedPendingCount: Long = 0,
     val emails: List<String> = emptyList(),
     val holdType: MailboxHoldType? = if (suspended) MailboxHoldType.SUSPENDED else null,
-    val awaitingReply: Boolean = holdType == MailboxHoldType.AWAITING_REPLY
+    val awaitingReply: Boolean = holdType == MailboxHoldType.AWAITING_REPLY,
+    val boundRoleCode: String? = null,
+    val boundRoleName: String? = null
 )
 
 /** Owner-scoped navigation only; bodies are loaded through the existing guarded draft endpoints. */
@@ -274,7 +276,9 @@ data class ConversationMessageListResponse(
     val boundSenderAccountCode: String? = null,
     val hasSentOutbound: Boolean = false,
     val hasInbound: Boolean = false,
-    val currentIndexLevel: String? = null
+    val currentIndexLevel: String? = null,
+    val boundRoleCode: String? = null,
+    val boundRoleName: String? = null
 )
 
 /**
@@ -357,7 +361,8 @@ class MailboxConversationController(
         @RequestParam(defaultValue = "FULL") projection: ConversationProjection = ConversationProjection.FULL,
         @RequestParam(defaultValue = "false") staleFollowUpOnly: Boolean = false,
         @RequestParam(defaultValue = "ALL") meetingFilter: String = "ALL",
-        @RequestParam(defaultValue = "DEFAULT") sortBy: String = "DEFAULT"
+        @RequestParam(defaultValue = "DEFAULT") sortBy: String = "DEFAULT",
+        @RequestParam(required = false) boundRole: String? = null
     ): ConversationListResponse = conversationService.listConversations(
         username = sessionUsername(request),
         q = q,
@@ -385,7 +390,8 @@ class MailboxConversationController(
         projection = projection,
         staleFollowUpOnly = staleFollowUpOnly,
         meetingFilter = meetingFilter,
-        sortBy = sortBy
+        sortBy = sortBy,
+        boundRole = boundRole
     )
 
     @GetMapping("/{contactId}/messages")

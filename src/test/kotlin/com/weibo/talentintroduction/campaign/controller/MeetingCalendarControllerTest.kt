@@ -119,7 +119,7 @@ class MeetingCalendarControllerTest {
                 "locationCountryCode", "locationCountryLabel", "locationZoneId", "locationZoneLabel",
                 "sourceMailRecordId",
                 "startUtc", "endUtc", "meetingLink", "note", "status", "cancelReason",
-                "createdAt", "updatedAt"
+                "createdAt", "updatedAt", "boundRoleCode", "boundRoleName"
             ),
             fields,
             "不新增持久化的 source/hasSchedule/isCancelled/changed 字段"

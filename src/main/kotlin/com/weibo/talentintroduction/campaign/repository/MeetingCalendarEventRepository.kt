@@ -23,7 +23,9 @@ class MeetingCalendarEventRepository(
         val operatorStatus: String? = null,
         val senderAccountCode: String? = null,
         val locationCountryCode: String? = null,
-        val locationZoneId: String? = null
+        val locationZoneId: String? = null,
+        val boundRoleCode: String? = null,
+        val boundRoleName: String? = null
     )
 
     private val eventMapper = RowMapper { rs: ResultSet, _: Int ->
@@ -47,7 +49,9 @@ class MeetingCalendarEventRepository(
             operatorStatus = rs.getString("operator_status"),
             senderAccountCode = rs.getString("sender_account_code"),
             locationCountryCode = rs.getString("location_country_code"),
-            locationZoneId = rs.getString("location_zone_id")
+            locationZoneId = rs.getString("location_zone_id"),
+            boundRoleCode = rs.getString("bound_role_code"),
+            boundRoleName = rs.getString("bound_role_name")
         )
     }
 
@@ -86,6 +90,26 @@ class MeetingCalendarEventRepository(
         afterStartsAtUtc: LocalDateTime?,
         afterId: Long?,
         limit: Int
+    ): List<EventRow> = listByRole(
+        fromUtc = fromUtc,
+        toUtc = toUtc,
+        contactId = contactId,
+        showCancelled = showCancelled,
+        afterStartsAtUtc = afterStartsAtUtc,
+        afterId = afterId,
+        limit = limit,
+        boundRole = null
+    )
+
+    fun listByRole(
+        fromUtc: LocalDateTime?,
+        toUtc: LocalDateTime?,
+        contactId: Long?,
+        showCancelled: Boolean,
+        afterStartsAtUtc: LocalDateTime?,
+        afterId: Long?,
+        limit: Int,
+        boundRole: String?
     ): List<EventRow> {
         val clauses = mutableListOf<String>()
         val parameters = mutableMapOf<String, Any>()
@@ -93,6 +117,13 @@ class MeetingCalendarEventRepository(
         if (contactId != null) {
             clauses += "e.expert_contact_id = :contactId"
             parameters["contactId"] = contactId
+        }
+        when {
+            boundRole == "UNASSIGNED" -> clauses += "rb.role_code IS NULL"
+            !boundRole.isNullOrBlank() && boundRole != "ALL" -> {
+                clauses += "rb.role_code = :boundRole"
+                parameters["boundRole"] = boundRole
+            }
         }
         if (fromUtc != null && toUtc != null) {
             clauses += "e.starts_at_utc < :toUtc AND e.ends_at_utc > :fromUtc"
@@ -193,11 +224,15 @@ class MeetingCalendarEventRepository(
                    c.operator_status,
                    COALESCE(m.sender_account_code, c.bound_sender_account_code) AS sender_account_code,
                    l.country_code AS location_country_code,
-                   l.zone_id AS location_zone_id
+                   l.zone_id AS location_zone_id,
+                   rb.role_code AS bound_role_code,
+                   r.display_name AS bound_role_name
               FROM meeting_calendar_event e
               JOIN expert_contact c ON c.id = e.expert_contact_id
               LEFT JOIN mail_record m ON m.id = e.source_mail_record_id
               LEFT JOIN expert_contact_location l ON l.expert_contact_id = e.expert_contact_id
+              LEFT JOIN expert_role_binding rb ON rb.expert_key = c.orcid_id
+              LEFT JOIN expert_role r ON r.role_code = rb.role_code
         """
 
         private const val INSERT_SQL = """

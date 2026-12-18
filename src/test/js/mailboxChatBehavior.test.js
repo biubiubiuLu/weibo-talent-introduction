@@ -7328,10 +7328,11 @@ describe("08 final expert scope and independent pending mail badge", () => {
             filterCounts: { user1FullExpertCount: 2, pendingReviewDraftCount: 5 } } });
         click(ctx.host.querySelector('[data-action="mc-more-filters"]')); await flush();
         const fields = ctx.host.querySelector("#mailboxFilterFields");
-        assert.equal(fields.children.length, 10);
+        assert.equal(fields.children.length, 11);
         assert.equal(fields.children[0].querySelector("select").getAttribute("id"), "mailboxFilterExpertScope");
         assert.equal(fields.children[1].querySelector("select").getAttribute("id"), "mailboxFilterMeeting");
         assert.equal(fields.children[2].querySelector("select").getAttribute("id"), "mailboxFilterSort");
+        assert.equal(fields.children[3].querySelector("select").getAttribute("id"), "mailboxFilterBoundRole");
         assert.equal(ctx.host.querySelectorAll("#mailboxSearchBtn").length, 1);
         const scope = popoverField(ctx, "mailboxFilterExpertScope");
         assert.deepEqual(scope.querySelectorAll("option").map(option => option.textContent), ["全部专家", "user1可写（2位）", "待审核（5条）"]);
