@@ -8,12 +8,13 @@ import com.weibo.talentintroduction.campaign.repository.BatchEmailVerificationEr
 import com.weibo.talentintroduction.campaign.repository.BatchEmailVerificationRepository
 import com.weibo.talentintroduction.campaign.repository.BatchEmailVerificationSendStatus
 import com.weibo.talentintroduction.campaign.repository.BatchEmailVerificationTagStatus
+import com.weibo.talentintroduction.config.EmailVerificationProperties
 import com.weibo.talentintroduction.expert.domain.ExpertIndexLevel
 import com.weibo.talentintroduction.expert.service.ExpertIdNormalizer
 import com.weibo.talentintroduction.expert.service.ExpertIndexWriterService
 import com.weibo.talentintroduction.expert.service.ExpertSearchService
-import java.time.ZoneId
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
@@ -26,6 +27,7 @@ import java.net.http.HttpTimeoutException
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.Locale
 
 /**
@@ -49,13 +51,29 @@ import java.util.Locale
  *   异常日志 / 数据库；只保存允许字段与受控错误码，不保存完整 HTTP 请求或响应。
  */
 @Service
-class BatchEmailVerificationService(
+class BatchEmailVerificationService @Autowired constructor(
     private val expertSearchService: ExpertSearchService,
     private val expertIndexWriterService: ExpertIndexWriterService,
     private val repository: BatchEmailVerificationRepository,
     private val verifyClient: EmailableVerifyClient,
-    @Value("\${EMAILABLE_API_KEY:}") private val apiKey: String
+    @Value("\${EMAILABLE_API_KEY:}") private val apiKey: String,
+    private val properties: EmailVerificationProperties = EmailVerificationProperties()
 ) {
+    constructor(
+        expertSearchService: ExpertSearchService,
+        expertIndexWriterService: ExpertIndexWriterService,
+        repository: BatchEmailVerificationRepository,
+        verifyClient: EmailableVerifyClient,
+        apiKey: String
+    ) : this(
+        expertSearchService,
+        expertIndexWriterService,
+        repository,
+        verifyClient,
+        apiKey,
+        EmailVerificationProperties()
+    )
+
     private val log = LoggerFactory.getLogger(BatchEmailVerificationService::class.java)
     private val objectMapper = ObjectMapper()
 
@@ -71,9 +89,9 @@ class BatchEmailVerificationService(
         }
     }
 
-    /** 一次执行的内存加速与限速上下文；跨执行结果从持久化明细读取。 */
+    /** 一次执行的内存加速、域熔断、249 延迟复查配置与限速上下文；跨执行结果从持久化明细读取。 */
     fun beginExecution(executionId: Long, isCancelled: () -> Boolean): ExecutionVerificationContext =
-        ExecutionVerificationContext(executionId, isCancelled)
+        ExecutionVerificationContext(executionId, isCancelled, properties)
 
     /**
      * Read-only evidence for downstream batch filtering. Normalizes and de-duplicates once, then
@@ -134,6 +152,10 @@ class BatchEmailVerificationService(
      * [allowedStates] 是本次执行的放行白名单（I-1/I-2）：`null` = 旧调用/旧请求的三态全放行。
      * 供应商事实（provider_state/provider_reason/checked_at）与放行决定彻底分离 —— 新请求、
      * 同执行内存复用、跨执行仓储复用都按**本次**集合重算 PASS/SKIP；`undeliverable` 恒为 SKIP。
+     *
+     * 当调用方在 [context] 上启用了同批次 249 延迟复查（[ExecutionVerificationContext.enableDeferredReverifySupport]）
+     * 且配置 `deferredReverifyEnabled=true` 时，首次 HTTP 249 不原地阻塞重试，而是保持 DB 行为 `PENDING`
+     * 并返回 [VerificationResult.DeferredPoll]，由调用方延后调用 [reverifyDeferred] 或收尾方法落定。
      */
     fun verify(
         context: ExecutionVerificationContext,
@@ -142,6 +164,7 @@ class BatchEmailVerificationService(
     ): VerificationResult {
         val normalizedEmail = normalizeVerificationEmail(target.email)
         val normalizedOrcid = ExpertIdNormalizer.normalize(target.orcidId)
+        val normalizedTarget = target.copy(orcidId = normalizedOrcid)
         // I-2：本次执行的放行集合只在入口解析一次；非法值在此明确失败而不是静默放宽。
         val allowed = EmailVerificationAllowedStates.allowedFor(allowedStates)
         val rowId = audit("插入验证明细") {
@@ -178,32 +201,191 @@ class BatchEmailVerificationService(
             }
             context.remember(normalizedEmail, reused)
             return conclude(
-                context, target.copy(orcidId = normalizedOrcid), normalizedEmail, rowId,
+                context, normalizedTarget, normalizedEmail, rowId,
                 decision, null, reused.providerState
             )
         }
 
-        val outcome = requestNewResult(context, normalizedEmail, allowed) ?: return VerificationResult.Cancelled(rowId)
-        val checkedAt = verificationNow()
-        persistDecision(
-            rowId, outcome.decision, outcome.providerState, outcome.providerReason,
-            outcome.errorCode, outcome.requestCount, checkedAt
-        )
-        if (outcome.decision in REUSABLE_DECISIONS) {
-            context.remember(
-                normalizedEmail,
-                ReusedProviderResult(outcome.providerState, outcome.providerReason, checkedAt, rowId)
+        // 项 2：近期真实验证未完成/超时冷却保护（不消耗物理请求，且 request_count=0 不续命冷却期）。
+        if (properties.incompleteCooldownHours > 0L) {
+            val inCooldown = context.isEmailInCooldown(normalizedEmail) || audit("查询近期验证冷却") {
+                repository.isInDeferredCooldown(
+                    normalizedEmail,
+                    now.minusHours(properties.incompleteCooldownHours),
+                    now
+                )
+            }
+            if (context.isCancelled()) return VerificationResult.Cancelled(rowId)
+            if (inCooldown) {
+                context.markEmailInCooldown(normalizedEmail)
+                context.recordCooldownSkip()
+                persistDecision(
+                    rowId,
+                    BatchEmailVerificationDecision.ERROR,
+                    null,
+                    null,
+                    BatchEmailVerificationErrorCodes.COOLDOWN,
+                    0,
+                    verificationNow()
+                )
+                return VerificationResult.ServiceFailure(rowId, BatchEmailVerificationErrorCodes.COOLDOWN)
+            }
+        }
+
+        // 项 5：同执行内非公共机构域名连续 INCOMPLETE/TIMEOUT 熔断，避免同校/同所几十个邮箱逐个撞 249。
+        val domain = extractVerificationDomain(normalizedEmail)
+        if (context.isDomainCircuitOpen(domain)) {
+            context.recordDomainCircuitSkip()
+            persistDecision(
+                rowId,
+                BatchEmailVerificationDecision.ERROR,
+                null,
+                null,
+                BatchEmailVerificationErrorCodes.DOMAIN_DEFERRED,
+                0,
+                verificationNow()
+            )
+            return VerificationResult.ServiceFailure(rowId, BatchEmailVerificationErrorCodes.DOMAIN_DEFERRED)
+        }
+
+        // 项 1：启用同批次延迟复查时，首次收到 249 保持 DB 为 PENDING 并返回 DeferredPoll，不原地 sleep 阻塞。
+        if (context.isDeferredReverifyActive()) {
+            val firstOutcome = executeSingleAttempt(context, normalizedEmail, domain, attempt = 1, allowed)
+                ?: return VerificationResult.Cancelled(rowId)
+            if (firstOutcome.incomplete && properties.maxAttemptsPerEmail > 1) {
+                val nowNanos = System.nanoTime()
+                context.recordDeferredEnqueued()
+                return VerificationResult.DeferredPoll(
+                    rowId = rowId,
+                    target = normalizedTarget,
+                    normalizedEmail = normalizedEmail,
+                    allowedStates = allowed,
+                    attempt = 1,
+                    first249Nanos = nowNanos,
+                    nextReverifyAtNanos = nowNanos + properties.deferredReverifyDelayMs * NANOS_PER_MILLI
+                )
+            }
+            return finalizeSingleOutcome(context, normalizedTarget, normalizedEmail, domain, rowId, firstOutcome)
+        }
+
+        val outcome = requestNewResult(context, normalizedEmail, domain, allowed)
+            ?: return VerificationResult.Cancelled(rowId)
+        return finalizeSingleOutcome(context, normalizedTarget, normalizedEmail, domain, rowId, outcome)
+    }
+
+    /**
+     * 项 1：复查本批次延迟队列中的 249 条目（利用 Emailable 5 分钟内免费复查后台结果的机制）。
+     *
+     * - 仍为 249 且未达最大次数、未超窗口且未强制落定 → 返回更新后的 [VerificationResult.DeferredPoll]（DB 仍为 PENDING）。
+     * - 拿到明确 200 结果、或达到上限/超窗口/其它错误 → 一次性将 DB 行从 `PENDING` 落定为 `PASS/SKIP/ERROR`（守住 I-6）。
+     * - 等待期间或复查前取消 → 返回 [VerificationResult.Cancelled]。
+     */
+    fun reverifyDeferred(
+        context: ExecutionVerificationContext,
+        deferred: VerificationResult.DeferredPoll,
+        forceFinalize: Boolean = false
+    ): VerificationResult {
+        if (context.isCancelled()) return VerificationResult.Cancelled(deferred.rowId)
+        val normalizedEmail = deferred.normalizedEmail
+        val domain = extractVerificationDomain(normalizedEmail)
+        val now = verificationNow()
+
+        // 若同执行内另一条记录已解出同邮箱结果，直接复用（保留本次物理请求计数，不额外发 HTTP）。
+        val memoryReused = context.reuseOf(normalizedEmail)?.takeIf {
+            it.checkedAt > now.minusYears(1) && it.checkedAt <= now
+        }
+        if (memoryReused != null) {
+            val decision = requireNotNull(decisionForState(memoryReused.providerState, deferred.allowedStates)) {
+                "复用的供应商状态无法决策：${memoryReused.providerState}"
+            }
+            persistDecision(
+                deferred.rowId,
+                decision,
+                memoryReused.providerState,
+                memoryReused.providerReason,
+                null,
+                deferred.attempt,
+                now
+            )
+            context.recordDeferredResolved()
+            return conclude(
+                context, deferred.target, normalizedEmail, deferred.rowId,
+                decision, null, memoryReused.providerState
             )
         }
-        return conclude(
-            context,
-            target.copy(orcidId = normalizedOrcid),
-            normalizedEmail,
-            rowId,
-            outcome.decision,
-            outcome.errorCode,
-            outcome.providerState
+
+        val nextAttempt = deferred.attempt + 1
+        val outcome = executeSingleAttempt(context, normalizedEmail, domain, nextAttempt, deferred.allowedStates)
+            ?: return VerificationResult.Cancelled(deferred.rowId)
+
+        if (outcome.incomplete) {
+            val nowNanos = System.nanoTime()
+            val elapsedMs = (nowNanos - deferred.first249Nanos) / NANOS_PER_MILLI
+            val canContinue = !forceFinalize &&
+                nextAttempt < properties.maxAttemptsPerEmail &&
+                elapsedMs + properties.deferredReverifyDelayMs <= properties.deferredReverifyWindowMs
+            if (canContinue) {
+                return deferred.copy(
+                    attempt = nextAttempt,
+                    nextReverifyAtNanos = nowNanos + properties.deferredReverifyDelayMs * NANOS_PER_MILLI
+                )
+            }
+            val finalOutcome = outcome.copy(incomplete = false)
+            context.recordDeferredExhausted()
+            return finalizeSingleOutcome(context, deferred.target, normalizedEmail, domain, deferred.rowId, finalOutcome)
+        }
+
+        if (outcome.decision in REUSABLE_DECISIONS) {
+            context.recordDeferredResolved()
+        }
+        return finalizeSingleOutcome(context, deferred.target, normalizedEmail, domain, deferred.rowId, outcome)
+    }
+
+    /**
+     * 项 1：整次执行满额/队列满收尾 —— 把尚未复查完的 `PENDING` 行落定为 `INCOMPLETE + SKIPPED(DEFERRED)`，
+     * 保留其真实 `requestCount`，避免遗留孤儿 `PENDING` 行。
+     */
+    fun finalizeDeferredIncomplete(
+        context: ExecutionVerificationContext,
+        deferred: VerificationResult.DeferredPoll
+    ) {
+        val domain = extractVerificationDomain(deferred.normalizedEmail)
+        persistDecision(
+            deferred.rowId,
+            BatchEmailVerificationDecision.ERROR,
+            null,
+            null,
+            BatchEmailVerificationErrorCodes.INCOMPLETE,
+            deferred.attempt,
+            verificationNow()
         )
+        recordSend(
+            deferred.rowId,
+            BatchEmailVerificationSendStatus.SKIPPED,
+            BatchOutcomeReasonCodes.EMAIL_VERIFICATION_DEFERRED
+        )
+        if (deferred.attempt >= 2) {
+            context.recordDomainFailure(domain)
+        }
+        context.recordDeferredExhausted()
+    }
+
+    /** 输出本次执行的验证优化观测摘要（249 次数、延迟复查转正、冷却跳过、域熔断跳过）。 */
+    fun logExecutionSummary(context: ExecutionVerificationContext) {
+        val stats = context.snapshotStats()
+        if (stats.http249Count > 0 || stats.cooldownSkips > 0 || stats.domainCircuitSkips > 0 || stats.deferredEnqueued > 0) {
+            log.info(
+                "Email verification summary executionId={}: http249={}, deferredEnqueued={}, deferredResolved={}, deferredExhausted={}, cooldownSkips={}, domainCircuitSkips={}, acceptAll={}",
+                context.executionId,
+                stats.http249Count,
+                stats.deferredEnqueued,
+                stats.deferredResolved,
+                stats.deferredExhausted,
+                stats.cooldownSkips,
+                stats.domainCircuitSkips,
+                properties.acceptAll
+            )
+        }
     }
 
     /**
@@ -225,6 +407,41 @@ class BatchEmailVerificationService(
                 "发送结果未落库（受影响 0 行）：id=$rowId"
             }
         }
+    }
+
+    private fun finalizeSingleOutcome(
+        context: ExecutionVerificationContext,
+        target: EmailVerificationTarget,
+        normalizedEmail: String,
+        domain: String,
+        rowId: Long,
+        outcome: ProviderOutcome
+    ): VerificationResult {
+        val checkedAt = verificationNow()
+        persistDecision(
+            rowId, outcome.decision, outcome.providerState, outcome.providerReason,
+            outcome.errorCode, outcome.requestCount, checkedAt
+        )
+        if (outcome.decision in REUSABLE_DECISIONS) {
+            context.recordDomainSuccess(domain)
+            context.remember(
+                normalizedEmail,
+                ReusedProviderResult(outcome.providerState, outcome.providerReason, checkedAt, rowId)
+            )
+        } else if (outcome.errorCode == BatchEmailVerificationErrorCodes.INCOMPLETE ||
+            outcome.errorCode == BatchEmailVerificationErrorCodes.TIMEOUT
+        ) {
+            context.recordDomainFailure(domain)
+        }
+        return conclude(
+            context,
+            target,
+            normalizedEmail,
+            rowId,
+            outcome.decision,
+            outcome.errorCode,
+            outcome.providerState
+        )
     }
 
     private fun conclude(
@@ -283,33 +500,64 @@ class BatchEmailVerificationService(
     }
 
     /**
-     * 物理请求循环：249（供应商明确「未完成」）最多请求四次，间隔 2000ms；其它失败不重试。
+     * 物理请求循环（未启用延迟复查队列时的同步模式）：
+     * 249（供应商明确「未完成」）最多请求 [EmailVerificationProperties.maxAttemptsPerEmail] 次，
+     * 按 [EmailVerificationProperties.syncRetryDelaysMs] 递增退避；其它失败不重试。
      * 返回 null 表示等待期间被取消（未验证者不标记）。requestCount 记物理请求次数。
      */
     private fun requestNewResult(
         context: ExecutionVerificationContext,
         normalizedEmail: String,
+        domain: String,
         allowed: Set<String>
     ): ProviderOutcome? {
         var attempt = 0
         while (true) {
             attempt++
-            if (!context.beginPhysicalRequest()) return null
-            val response = try {
-                verifyClient.postVerify(EmailableVerifyRequest(normalizedEmail, apiKey.trim()))
-            } catch (e: HttpTimeoutException) {
-                log.warn("Email verification timed out for {}: {}", normalizedEmail, e.message)
-                return ProviderOutcome.failed(BatchEmailVerificationErrorCodes.TIMEOUT, attempt)
-            } catch (e: IOException) {
-                log.warn("Email verification transport failure for {}: {}", normalizedEmail, e.message)
-                return ProviderOutcome.failed(BatchEmailVerificationErrorCodes.SERVICE_ERROR, attempt)
-            }
-            val outcome = classifyResponse(response, normalizedEmail, attempt, allowed)
-            if (!outcome.incomplete || attempt >= MAX_ATTEMPTS_PER_EMAIL) {
+            val outcome = executeSingleAttempt(context, normalizedEmail, domain, attempt, allowed) ?: return null
+            if (!outcome.incomplete || attempt >= properties.maxAttemptsPerEmail) {
                 return outcome.copy(incomplete = false)
             }
-            if (!context.awaitRetryDelay()) return null
+            if (!context.awaitRetryDelay(properties.syncRetryDelayFor(attempt))) return null
         }
+    }
+
+    private fun executeSingleAttempt(
+        context: ExecutionVerificationContext,
+        normalizedEmail: String,
+        domain: String,
+        attempt: Int,
+        allowed: Set<String>
+    ): ProviderOutcome? {
+        if (!context.beginPhysicalRequest()) return null
+        val startedNanos = System.nanoTime()
+        val response = try {
+            verifyClient.postVerify(
+                EmailableVerifyRequest(
+                    normalizedEmail = normalizedEmail,
+                    apiKey = apiKey.trim(),
+                    acceptAll = properties.acceptAll,
+                    timeoutSeconds = properties.timeoutSeconds
+                )
+            )
+        } catch (e: HttpTimeoutException) {
+            val elapsedMs = (System.nanoTime() - startedNanos) / NANOS_PER_MILLI
+            log.warn("Email verification timed out for domain={} attempt={} elapsedMs={}: {}", domain, attempt, elapsedMs, e.message)
+            return ProviderOutcome.failed(BatchEmailVerificationErrorCodes.TIMEOUT, attempt)
+        } catch (e: IOException) {
+            val elapsedMs = (System.nanoTime() - startedNanos) / NANOS_PER_MILLI
+            log.warn("Email verification transport failure for domain={} attempt={} elapsedMs={}: {}", domain, attempt, elapsedMs, e.message)
+            return ProviderOutcome.failed(BatchEmailVerificationErrorCodes.SERVICE_ERROR, attempt)
+        }
+        val elapsedMs = (System.nanoTime() - startedNanos) / NANOS_PER_MILLI
+        if (response.statusCode == HTTP_INCOMPLETE) {
+            context.recordHttp249()
+            log.info(
+                "Email verification HTTP 249 (incomplete) executionId={} domain={} attempt={}/{} elapsedMs={} acceptAll={}",
+                context.executionId, domain, attempt, properties.maxAttemptsPerEmail, elapsedMs, properties.acceptAll
+            )
+        }
+        return classifyResponse(response, normalizedEmail, attempt, allowed)
     }
 
     private fun classifyResponse(
@@ -323,7 +571,7 @@ class BatchEmailVerificationService(
             decision = BatchEmailVerificationDecision.ERROR,
             errorCode = BatchEmailVerificationErrorCodes.INCOMPLETE,
             requestCount = requestCount,
-            incomplete = requestCount < MAX_ATTEMPTS_PER_EMAIL
+            incomplete = requestCount < properties.maxAttemptsPerEmail
         )
         HTTP_UNAUTHORIZED, HTTP_FORBIDDEN -> ProviderOutcome.failed(BatchEmailVerificationErrorCodes.AUTH_ERROR, requestCount)
         HTTP_PAYMENT_REQUIRED -> ProviderOutcome.failed(BatchEmailVerificationErrorCodes.NO_CREDITS, requestCount)
@@ -451,6 +699,8 @@ class BatchEmailVerificationService(
         takeIf { it.isTextual }?.asText()?.trim()?.takeIf { it.isNotEmpty() }
 
     companion object {
+        private const val NANOS_PER_MILLI = 1_000_000L
+
         /** tags 中的异常标签；只追加，不删除其它标签，也不自动清除。 */
         const val EMAIL_ABNORMAL_TAG = "邮箱异常"
 
@@ -480,6 +730,13 @@ class BatchEmailVerificationService(
 /** I-2：验证键 = 最终收件地址的规范化形式（trim + lowercase(Locale.ROOT)；不删 `+tag`、不合并点号）。 */
 fun normalizeVerificationEmail(email: String?): String = email?.trim()?.lowercase(Locale.ROOT) ?: ""
 
+/** 提取规范化邮箱的域名部分（`@` 后小写字符串）；无合法域名时返回空串。 */
+fun extractVerificationDomain(normalizedEmail: String): String {
+    val at = normalizedEmail.lastIndexOf('@')
+    if (at <= 0 || at >= normalizedEmail.length - 1) return ""
+    return normalizedEmail.substring(at + 1).trim().lowercase(Locale.ROOT)
+}
+
 /** 待验证目标：真实文档 ID 可缺失，ORCID 与邮箱必须来自当前发送快照。 */
 data class EmailVerificationTarget(
     val expertDocId: String?,
@@ -503,7 +760,21 @@ sealed class VerificationResult {
      */
     data class PolicySkipped(val rowId: Long) : VerificationResult()
 
-    /** 服务故障：行内决策已是 ERROR + [errorCode]，调用方必须停止本次执行且不追加「邮箱异常」。 */
+    /**
+     * 项 1：HTTP 249 延后复查状态 —— DB 行仍保持 `decision=PENDING`，不原地阻塞后续专家，
+     * 由调用方在 [nextReverifyAtNanos] 到达后通过 `reverifyDeferred` 复查并一次性落定。
+     */
+    data class DeferredPoll(
+        val rowId: Long,
+        val target: EmailVerificationTarget,
+        val normalizedEmail: String,
+        val allowedStates: Set<String>,
+        val attempt: Int,
+        val first249Nanos: Long,
+        val nextReverifyAtNanos: Long
+    ) : VerificationResult()
+
+    /** 服务故障：行内决策已是 ERROR + [errorCode]，调用方按单目标暂缓或全局停止处理且不追加「邮箱异常」。 */
     data class ServiceFailure(val rowId: Long, val errorCode: String) : VerificationResult()
 
     /** 等待中取消：未验证者不标记；[rowId] 为已插入的明细行（可为空）。 */
@@ -521,24 +792,97 @@ internal data class ReusedProviderResult(
     val sourceRowId: Long
 )
 
+/** 单次执行的邮箱验证运行统计快照（供收尾观测日志与单测断言）。 */
+data class ExecutionVerificationStats(
+    val http249Count: Int,
+    val deferredEnqueued: Int,
+    val deferredResolved: Int,
+    val deferredExhausted: Int,
+    val cooldownSkips: Int,
+    val domainCircuitSkips: Int
+)
+
 /**
- * 一次执行的验证上下文（I-7）：同邮箱复用表 + 相邻物理请求 100ms 间隔。
+ * 一次执行的验证上下文（I-7）：同邮箱复用表、冷却内存缓存、非公共域连续失败熔断、
+ * 延迟复查支持开关与相邻物理请求 100ms 间隔。
  * 可取消等待：取消检查由引擎注入，等待期间按片轮询，取消后立即返回而不是把请求发出去。
  */
 class ExecutionVerificationContext internal constructor(
     val executionId: Long,
-    private val cancelled: () -> Boolean
+    private val cancelled: () -> Boolean,
+    private val properties: EmailVerificationProperties = EmailVerificationProperties()
 ) {
     private val reuseByEmail = mutableMapOf<String, ReusedProviderResult>()
+    private val cooldownEmails = mutableSetOf<String>()
+    private val domainConsecutiveFailures = mutableMapOf<String, Int>()
     private var lastPhysicalRequestNanos = 0L
+    private var deferredReverifySupported = false
+
+    private var http249Count = 0
+    private var deferredEnqueued = 0
+    private var deferredResolved = 0
+    private var deferredExhausted = 0
+    private var cooldownSkips = 0
+    private var domainCircuitSkips = 0
 
     fun isCancelled(): Boolean = cancelled()
+
+    /** 由支持处理 [VerificationResult.DeferredPoll] 队列的调用方（如批量发送主循环）显式开启。 */
+    fun enableDeferredReverifySupport() {
+        deferredReverifySupported = true
+    }
+
+    fun isDeferredReverifyActive(): Boolean = properties.deferredReverifyEnabled && deferredReverifySupported
+
+    fun deferredReverifyMaxQueueSize(): Int = properties.deferredReverifyMaxQueueSize
+
+    /** 可取消地等待到指定纳秒时刻；返回 false 表示等待期间被取消或线程中断。 */
+    fun awaitUntilNanos(deadlineNanos: Long): Boolean = awaitUntil(deadlineNanos)
+
+    fun snapshotStats(): ExecutionVerificationStats = ExecutionVerificationStats(
+        http249Count = http249Count,
+        deferredEnqueued = deferredEnqueued,
+        deferredResolved = deferredResolved,
+        deferredExhausted = deferredExhausted,
+        cooldownSkips = cooldownSkips,
+        domainCircuitSkips = domainCircuitSkips
+    )
 
     internal fun reuseOf(normalizedEmail: String): ReusedProviderResult? = reuseByEmail[normalizedEmail]
 
     internal fun remember(normalizedEmail: String, result: ReusedProviderResult) {
         reuseByEmail[normalizedEmail] = result
     }
+
+    internal fun isEmailInCooldown(normalizedEmail: String): Boolean = normalizedEmail in cooldownEmails
+
+    internal fun markEmailInCooldown(normalizedEmail: String) {
+        cooldownEmails += normalizedEmail
+    }
+
+    internal fun isDomainCircuitOpen(domain: String): Boolean {
+        val threshold = properties.domainFailureCircuitThreshold
+        if (threshold <= 0 || domain.isEmpty() || domain in PUBLIC_MAIL_DOMAINS) return false
+        return (domainConsecutiveFailures[domain] ?: 0) >= threshold
+    }
+
+    internal fun recordDomainFailure(domain: String) {
+        if (properties.domainFailureCircuitThreshold <= 0 || domain.isEmpty() || domain in PUBLIC_MAIL_DOMAINS) return
+        domainConsecutiveFailures[domain] = (domainConsecutiveFailures[domain] ?: 0) + 1
+    }
+
+    internal fun recordDomainSuccess(domain: String) {
+        if (domain.isNotEmpty()) {
+            domainConsecutiveFailures.remove(domain)
+        }
+    }
+
+    internal fun recordHttp249() { http249Count++ }
+    internal fun recordDeferredEnqueued() { deferredEnqueued++ }
+    internal fun recordDeferredResolved() { deferredResolved++ }
+    internal fun recordDeferredExhausted() { deferredExhausted++ }
+    internal fun recordCooldownSkip() { cooldownSkips++ }
+    internal fun recordDomainCircuitSkip() { domainCircuitSkips++ }
 
     /** 相邻物理请求开始间隔 ≥100ms；返回 false 表示等待期间被取消。 */
     internal fun beginPhysicalRequest(): Boolean {
@@ -547,8 +891,9 @@ class ExecutionVerificationContext internal constructor(
         return true
     }
 
-    /** 249 重试前的固定间隔；返回 false 表示等待期间被取消。 */
-    internal fun awaitRetryDelay(): Boolean = awaitUntil(System.nanoTime() + RETRY_DELAY_NANOS)
+    /** 249 同步重试前的退避间隔；返回 false 表示等待期间被取消。 */
+    internal fun awaitRetryDelay(delayMillis: Long = RETRY_DELAY_MILLIS): Boolean =
+        if (delayMillis <= 0L) !isCancelled() else awaitUntil(System.nanoTime() + delayMillis * NANOS_PER_MILLI)
 
     private fun awaitUntil(deadlineNanos: Long): Boolean {
         while (true) {
@@ -573,11 +918,20 @@ class ExecutionVerificationContext internal constructor(
         /** I-7：相邻物理请求开始间隔至少 100ms（无并发池时的成本/速率保护）。 */
         const val MIN_REQUEST_SPACING_MILLIS = 100L
 
-        /** I-4：249 最多请求四次，重试间隔 2000ms。 */
+        /** I-4：249 默认首次同步重试间隔 2000ms。 */
         const val RETRY_DELAY_MILLIS = 2_000L
 
         private const val MIN_REQUEST_SPACING_NANOS = MIN_REQUEST_SPACING_MILLIS * NANOS_PER_MILLI
-        private const val RETRY_DELAY_NANOS = RETRY_DELAY_MILLIS * NANOS_PER_MILLI
+
+        /** 公共大邮局白名单：不进入本批次同域连续失败熔断，避免偶发抖动误伤大量正常专家。 */
+        val PUBLIC_MAIL_DOMAINS: Set<String> = setOf(
+            "gmail.com", "googlemail.com",
+            "outlook.com", "hotmail.com", "live.com", "msn.com",
+            "yahoo.com", "yahoo.co.uk", "yahoo.co.jp", "ymail.com",
+            "icloud.com", "me.com", "mac.com",
+            "qq.com", "foxmail.com", "163.com", "126.com", "sina.com", "aliyun.com",
+            "proton.me", "protonmail.com", "aol.com", "gmx.com", "gmx.de", "web.de", "mail.ru", "yandex.ru"
+        )
     }
 }
 
@@ -589,7 +943,9 @@ interface EmailableVerifyClient {
 /** 单次请求的全部输入；[apiKey] 只允许进 Authorization 头（I-8）。 */
 data class EmailableVerifyRequest(
     val normalizedEmail: String,
-    val apiKey: String
+    val apiKey: String,
+    val acceptAll: Boolean = false,
+    val timeoutSeconds: Int = 10
 )
 
 /** 单次响应：状态码 + 原始正文（正文只用于解析受控字段，不落库、不整体进日志）。 */
@@ -607,11 +963,15 @@ object EmailableRequestFactory {
     const val BASE_URL = "https://api.emailable.com"
     const val VERIFY_PATH = "/v1/verify"
     const val PARAM_SMTP = "smtp=true"
-    const val PARAM_ACCEPT_ALL = "accept_all=true"
-    const val PARAM_TIMEOUT = "timeout=10"
 
-    fun verifyUri(normalizedEmail: String): URI =
-        URI.create("$BASE_URL$VERIFY_PATH?email=${percentEncode(normalizedEmail)}&$PARAM_SMTP&$PARAM_ACCEPT_ALL&$PARAM_TIMEOUT")
+    fun verifyUri(
+        normalizedEmail: String,
+        acceptAll: Boolean = false,
+        timeoutSeconds: Int = 10
+    ): URI =
+        URI.create(
+            "$BASE_URL$VERIFY_PATH?email=${percentEncode(normalizedEmail)}&$PARAM_SMTP&accept_all=$acceptAll&timeout=$timeoutSeconds"
+        )
 
     fun authorizationHeader(apiKey: String): String = "Bearer $apiKey"
 
@@ -643,7 +1003,7 @@ class EmailableHttpVerifyClient : EmailableVerifyClient {
 
     override fun postVerify(request: EmailableVerifyRequest): EmailableHttpResponse {
         val httpRequest = HttpRequest.newBuilder()
-            .uri(EmailableRequestFactory.verifyUri(request.normalizedEmail))
+            .uri(EmailableRequestFactory.verifyUri(request.normalizedEmail, request.acceptAll, request.timeoutSeconds))
             .timeout(Duration.ofMillis(REQUEST_TIMEOUT_MILLIS))
             .header("Authorization", EmailableRequestFactory.authorizationHeader(request.apiKey))
             .header("Accept", "application/json")

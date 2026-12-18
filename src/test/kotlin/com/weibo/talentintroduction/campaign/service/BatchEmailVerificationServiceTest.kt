@@ -7,6 +7,7 @@ import com.weibo.talentintroduction.campaign.repository.BatchEmailVerificationEr
 import com.weibo.talentintroduction.campaign.repository.BatchEmailVerificationRepository
 import com.weibo.talentintroduction.campaign.repository.BatchEmailVerificationSendStatus
 import com.weibo.talentintroduction.campaign.repository.BatchEmailVerificationTagStatus
+import com.weibo.talentintroduction.config.EmailVerificationProperties
 import com.weibo.talentintroduction.expert.domain.ExpertIndexLevel
 import com.weibo.talentintroduction.expert.domain.ExpertProfile
 import com.weibo.talentintroduction.expert.service.ExpertIndexWriterService
@@ -825,9 +826,175 @@ class BatchEmailVerificationServiceTest {
         assertFalse(uri.contains(key), "密钥不得进入 URL：$uri")
         assertEquals("Bearer $key", EmailableRequestFactory.authorizationHeader(key))
         assertTrue(uri.startsWith("${EmailableRequestFactory.BASE_URL}${EmailableRequestFactory.VERIFY_PATH}?email="))
-        assertTrue(uri.contains("smtp=true") && uri.contains("accept_all=true") && uri.contains("timeout=10"))
+        assertTrue(uri.contains("smtp=true") && uri.contains("accept_all=false") && uri.contains("timeout=10"))
+        val acceptAllUri = EmailableRequestFactory.verifyUri(request.normalizedEmail, acceptAll = true, timeoutSeconds = 8).toString()
+        assertTrue(acceptAllUri.contains("smtp=true") && acceptAllUri.contains("accept_all=true") && acceptAllUri.contains("timeout=8"))
         // `+` 必须百分号编码，不能被解释成空格。
         assertEquals("name%2Blab%40example.test", EmailableRequestFactory.percentEncode("name+lab@example.test"))
+    }
+
+    // ──── 第一期优化：accept_all 配置、跨执行冷却、同域熔断、249 延迟复查队列 ────
+
+    @Test
+    fun `accept_all and timeout settings propagate to outbound verify request`() {
+        client.respond(ok("a@b.com", "deliverable"))
+        val subject = subject(properties = EmailVerificationProperties(acceptAll = true, timeoutSeconds = 7))
+
+        val result = subject.verify(subject.beginExecution(7L) { false }, target(email = "a@b.com"))
+
+        assertEquals(VerificationResult.Passed(100L, "a@b.com"), result)
+        val request = client.requests.single()
+        assertTrue(request.acceptAll)
+        assertEquals(7, request.timeoutSeconds)
+    }
+
+    @Test
+    fun `recently incomplete email is skipped via cooldown without physical provider request`() {
+        Mockito.`when`(repository.isInDeferredCooldown(eqValue("slow@astrin.uz"), anyTime(), anyTime()))
+            .thenReturn(true)
+        val subject = subject(properties = EmailVerificationProperties(incompleteCooldownHours = 24L))
+        val context = subject.beginExecution(7L) { false }
+
+        val first = subject.verify(context, target(orcid = "0001", email = "slow@astrin.uz"))
+        val second = subject.verify(context, target(orcid = "0002", email = "slow@astrin.uz"))
+
+        assertEquals(VerificationResult.ServiceFailure(100L, BatchEmailVerificationErrorCodes.COOLDOWN), first)
+        assertEquals(VerificationResult.ServiceFailure(101L, BatchEmailVerificationErrorCodes.COOLDOWN), second)
+        assertEquals(0, client.requests.size)
+        // 第二次命中执行内冷却缓存，不重复查库。
+        Mockito.verify(repository, Mockito.times(1))
+            .isInDeferredCooldown(eqValue("slow@astrin.uz"), anyTime(), anyTime())
+        Mockito.verify(repository).recordDecision(
+            Mockito.eq(100L), eqValue(BatchEmailVerificationDecision.ERROR), Mockito.isNull(), Mockito.isNull(),
+            Mockito.eq(BatchEmailVerificationErrorCodes.COOLDOWN), Mockito.eq(0), Mockito.any(), anyTime()
+        )
+        assertEquals(2, context.snapshotStats().cooldownSkips)
+    }
+
+    @Test
+    fun `non-public domain circuit opens after threshold incomplete failures while public domains stay exempt`() {
+        val props = EmailVerificationProperties(
+            domainFailureCircuitThreshold = 2,
+            maxAttemptsPerEmail = 1,
+            syncRetryDelaysMs = listOf(0L)
+        )
+        client.respond(
+            EmailableHttpResponse(249, """{"message":"incomplete"}"""),
+            EmailableHttpResponse(249, """{"message":"incomplete"}"""),
+            EmailableHttpResponse(249, """{"message":"incomplete"}"""),
+            EmailableHttpResponse(249, """{"message":"incomplete"}"""),
+            ok("u3@gmail.com", "deliverable")
+        )
+        val subject = subject(properties = props)
+        val context = subject.beginExecution(7L) { false }
+
+        // 机构域名 astrin.uz 连续 2 次失败后熔断，第 3 个同域邮箱零请求直接暂缓。
+        assertEquals(
+            VerificationResult.ServiceFailure(100L, BatchEmailVerificationErrorCodes.INCOMPLETE),
+            subject.verify(context, target(orcid = "0001", email = "a@astrin.uz"))
+        )
+        assertEquals(
+            VerificationResult.ServiceFailure(101L, BatchEmailVerificationErrorCodes.INCOMPLETE),
+            subject.verify(context, target(orcid = "0002", email = "b@astrin.uz"))
+        )
+        assertEquals(
+            VerificationResult.ServiceFailure(102L, BatchEmailVerificationErrorCodes.DOMAIN_DEFERRED),
+            subject.verify(context, target(orcid = "0003", email = "c@astrin.uz"))
+        )
+        assertEquals(2, client.requests.size)
+        assertEquals(1, context.snapshotStats().domainCircuitSkips)
+
+        // 公共大邮局 gmail.com 不进入域熔断，第 3 个依然正常发出请求。
+        assertEquals(
+            VerificationResult.ServiceFailure(103L, BatchEmailVerificationErrorCodes.INCOMPLETE),
+            subject.verify(context, target(orcid = "0004", email = "u1@gmail.com"))
+        )
+        assertEquals(
+            VerificationResult.ServiceFailure(104L, BatchEmailVerificationErrorCodes.INCOMPLETE),
+            subject.verify(context, target(orcid = "0005", email = "u2@gmail.com"))
+        )
+        assertEquals(
+            VerificationResult.Passed(105L, "u3@gmail.com"),
+            subject.verify(context, target(orcid = "0006", email = "u3@gmail.com"))
+        )
+        assertEquals(5, client.requests.size)
+    }
+
+    @Test
+    fun `deferred reverify keeps DB pending on first 249 and resolves cleanly on follow-up poll`() {
+        client.respond(
+            EmailableHttpResponse(249, """{"message":"incomplete"}"""),
+            ok("slow@astrin.uz", "deliverable")
+        )
+        val subject = subject(
+            properties = EmailVerificationProperties(
+                deferredReverifyEnabled = true,
+                deferredReverifyDelayMs = 10L,
+                deferredReverifyWindowMs = 60_000L,
+                maxAttemptsPerEmail = 4
+            )
+        )
+        val context = subject.beginExecution(7L) { false }.apply { enableDeferredReverifySupport() }
+
+        val first = subject.verify(context, target(orcid = "0001", email = "slow@astrin.uz"))
+        assertTrue(first is VerificationResult.DeferredPoll, "first 249 should defer instead of blocking")
+        val deferred = first as VerificationResult.DeferredPoll
+        assertEquals(100L, deferred.rowId)
+        assertEquals(1, deferred.attempt)
+        assertEquals(1, client.requests.size)
+        // DB 行仍在 PENDING，尚未写最终决定。
+        Mockito.verify(repository, Mockito.never()).recordDecision(
+            Mockito.anyLong(), Mockito.anyString(), Mockito.any(), Mockito.any(),
+            Mockito.any(), Mockito.anyInt(), Mockito.any(), anyTime()
+        )
+
+        val second = subject.reverifyDeferred(context, deferred)
+        assertEquals(VerificationResult.Passed(100L, "slow@astrin.uz"), second)
+        assertEquals(2, client.requests.size)
+        Mockito.verify(repository).recordDecision(
+            Mockito.eq(100L), eqValue(BatchEmailVerificationDecision.PASS), Mockito.eq("deliverable"),
+            Mockito.isNull(), Mockito.isNull(), Mockito.eq(2), Mockito.any(), anyTime()
+        )
+        assertEquals(1, context.snapshotStats().deferredEnqueued)
+        assertEquals(1, context.snapshotStats().deferredResolved)
+        assertEquals(0, context.snapshotStats().deferredExhausted)
+    }
+
+    @Test
+    fun `deferred reverify exhausts at max attempts and finalizeDeferredIncomplete settles pending rows`() {
+        client.respond(
+            EmailableHttpResponse(249, """{"message":"incomplete"}"""),
+            EmailableHttpResponse(249, """{"message":"incomplete"}"""),
+            EmailableHttpResponse(249, """{"message":"incomplete"}""")
+        )
+        val subject = subject(
+            properties = EmailVerificationProperties(
+                deferredReverifyEnabled = true,
+                deferredReverifyDelayMs = 0L,
+                deferredReverifyWindowMs = 60_000L,
+                maxAttemptsPerEmail = 2
+            )
+        )
+        val context = subject.beginExecution(7L) { false }.apply { enableDeferredReverifySupport() }
+
+        val d1 = subject.verify(context, target(orcid = "0001", email = "a@astrin.uz")) as VerificationResult.DeferredPoll
+        val final1 = subject.reverifyDeferred(context, d1)
+        assertEquals(VerificationResult.ServiceFailure(100L, BatchEmailVerificationErrorCodes.INCOMPLETE), final1)
+        Mockito.verify(repository).recordDecision(
+            Mockito.eq(100L), eqValue(BatchEmailVerificationDecision.ERROR), Mockito.isNull(), Mockito.isNull(),
+            Mockito.eq(BatchEmailVerificationErrorCodes.INCOMPLETE), Mockito.eq(2), Mockito.any(), anyTime()
+        )
+
+        val d2 = subject.verify(context, target(orcid = "0002", email = "b@astrin.uz")) as VerificationResult.DeferredPoll
+        subject.finalizeDeferredIncomplete(context, d2)
+        Mockito.verify(repository).recordDecision(
+            Mockito.eq(101L), eqValue(BatchEmailVerificationDecision.ERROR), Mockito.isNull(), Mockito.isNull(),
+            Mockito.eq(BatchEmailVerificationErrorCodes.INCOMPLETE), Mockito.eq(1), Mockito.any(), anyTime()
+        )
+        Mockito.verify(repository).recordSend(
+            Mockito.eq(101L), eqValue(BatchEmailVerificationSendStatus.SKIPPED),
+            Mockito.eq(BatchOutcomeReasonCodes.EMAIL_VERIFICATION_DEFERRED), anyTime()
+        )
     }
 
     @Test
@@ -847,9 +1014,19 @@ class BatchEmailVerificationServiceTest {
         captor.capture() ?: defaultValue
 
     /** 每个用例重置行 id 序列，让断言里的明细 id 稳定可读。 */
-    private fun subject(apiKey: String = LIVE_KEY): BatchEmailVerificationService {
+    private fun subject(
+        apiKey: String = LIVE_KEY,
+        properties: EmailVerificationProperties = EmailVerificationProperties()
+    ): BatchEmailVerificationService {
         nextRowId = 100L
-        return BatchEmailVerificationService(expertSearchService, expertIndexWriterService, repository, client, apiKey)
+        return BatchEmailVerificationService(
+            expertSearchService,
+            expertIndexWriterService,
+            repository,
+            client,
+            apiKey,
+            properties
+        )
     }
 
     private fun target(

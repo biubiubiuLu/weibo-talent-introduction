@@ -1131,10 +1131,11 @@ class ManualInitialOutreachService(
         val verificationContext = if (emailVerificationEnabled) {
             batchEmailVerificationService.beginExecution(executionId) {
                 progressStore.isCancelled("MANUAL_INITIAL_OUTREACH", executionId)
-            }
+            }?.also { it.enableDeferredReverifySupport() }
         } else {
             null
         }
+        val pendingDeferredQueue = ArrayDeque<PendingDeferredVerification>()
         val filterNow = verificationFilterNow()
         // A3 (I-4)：预估（countBySnapshot）与执行共用的精确模板门禁；门禁关闭时为 no-op。
         val gate = batchTemplateGate(snapshot)
@@ -1225,91 +1226,31 @@ class ManualInitialOutreachService(
                     break
                 }
                 remainingRoundQuota = roundQuota - roundPassed
-                if (!targetIterator.hasNext()) break
-                if (progressStore.isCancelled("MANUAL_INITIAL_OUTREACH", executionId)) {
-                    wasCancelled = true
-                    stopReason = "CANCELLED"
-                    midRoundStop = true
-                    break
-                }
-                val (existingContact, expert) = targetIterator.next()
-                val normOrcid = normalizeOrcid(expert.orcidId)
-                if (!source.revalidate(expert, existingContact)) {
-                    accumulator.recordSkipped(BatchOutcomeReasonCodes.CANDIDATE_CHANGED)
-                    processedTotal++; roundProcessed++; roundRejected++
-                    continue
-                }
+                val readyDeferred = pendingDeferredQueue.firstOrNull()
+                    ?.takeIf { System.nanoTime() >= it.deferred.nextReverifyAtNanos }
+                    ?.let { pendingDeferredQueue.removeFirst() }
 
-                // I-1/I-3: 发现准入与显式条件已由统一 selector 在取页/重试构造时判定；
-                // 这里保留廉价的内存类型复核，兜住任何绕过查询侧的残余路径。
-                if (scope.mailType == BatchSendType.INTRODUCTION.name && !scope.matchesExpertType(expert)) {
-                    accumulator.recordSkipped(
-                        BatchOutcomeReasonCodes.EXPERT_NOT_SENDABLE,
-                        "研发类型不在本次选择范围内：${expert.orcidId}"
-                    )
-                    processedTotal++
-                    roundProcessed++
-                    roundRejected++
-                    updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
-                        "RUNNING", "研发类型不在本次选择范围内：${expert.orcidId}", errors, mode, roundNumber, config, runAccountStats,
-                        roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
-                    continue
-                }
-
-                val email = expert.email
-                if (email.isNullOrBlank() || emailSuppressionService.isSuppressed(email)) {
-                    accumulator.recordSkipped(BatchOutcomeReasonCodes.SUPPRESSED, "已跳过抑制邮箱：${email ?: ""}")
-                    processedTotal++
-                    roundProcessed++
-                    roundRejected++
-                    updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
-                        "RUNNING", "已跳过抑制邮箱：${email ?: ""}", errors, mode, roundNumber, config, runAccountStats,
-                        roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
-                    continue
-                }
-
-                // I-3: 任一 expert_contact 行已有绑定（与绑定值是否在选中集合无关）→ 本次批量不发信、
-                // 不重选号、不改绑。NEW 重试在目标构造时已过滤；ES 页在此发送前对同一 ORCID 重查。
-                if (existingContact?.boundSenderAccountCode != null || hasBoundContact(normOrcid)) {
-                    accumulator.recordSkipped(
-                        BatchOutcomeReasonCodes.BOUND_SENDER_ALREADY_SET,
-                        "专家已绑定发件账号：${expert.orcidId}"
-                    )
-                    processedTotal++
-                    roundProcessed++
-                    roundRejected++
-                    updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
-                        "RUNNING", "已跳过已绑定发件账号：${expert.email}", errors, mode, roundNumber, config, runAccountStats,
-                        roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
-                    continue
-                }
-
-                // ── I-2/I-3/I-6：发送前邮箱验证 ──
-                // 位于类型/抑制/已绑定门禁之后、选号之前：非通过目标不新建/绑定 contact、
-                // 不写 PREPARED、不调用 SMTP、不计账号发送量；通过目标仍走原全部门禁。
+                val existingContact: ExpertContact?
+                val expert: ExpertProfile
+                val normOrcid: String
                 var verified: VerificationResult.Passed? = null
-                if (emailVerificationEnabled) {
-                    // I-3：验证前检查取消 —— 取消后不再插入明细、不发请求、不建行。
+
+                if (readyDeferred != null) {
+                    existingContact = readyDeferred.existingContact
+                    expert = readyDeferred.expert
+                    normOrcid = readyDeferred.normOrcid
+                    val email = expert.email.orEmpty()
                     if (progressStore.isCancelled("MANUAL_INITIAL_OUTREACH", executionId)) {
+                        pendingDeferredQueue.addFirst(readyDeferred)
                         wasCancelled = true
                         stopReason = "CANCELLED"
                         midRoundStop = true
                         break
                     }
                     val outcome = try {
-                        batchEmailVerificationService.verify(
-                            verificationContext!!,
-                            EmailVerificationTarget(
-                                expertDocId = expert.esDocId,
-                                orcidId = normOrcid,
-                                expertName = expert.displayName,
-                                email = email
-                            ),
-                            // I-1/I-2：本次执行的放行集合来自启动快照（旧请求缺字段 = 三态全放行）。
-                            emailVerificationAllowedStates
-                        )
+                        batchEmailVerificationService.reverifyDeferred(verificationContext!!, readyDeferred.deferred)
                     } catch (e: EmailVerificationAuditException) {
-                        log.error("Email verification audit unavailable for ORCID {}: {}", normOrcid, e.message)
+                        log.error("Email verification audit unavailable during deferred reverify for ORCID {}: {}", normOrcid, e.message)
                         errors.add("验证审计写入失败：${e.message.orEmpty().take(120)}")
                         stopReason = STOP_EMAIL_VERIFY_AUDIT_FAILED
                         finalStatus = if (accumulator.success > 0) "PARTIAL_SUCCESS" else "FAILED"
@@ -1317,6 +1258,10 @@ class ManualInitialOutreachService(
                         break
                     }
                     when (outcome) {
+                        is VerificationResult.DeferredPoll -> {
+                            pendingDeferredQueue.addLast(readyDeferred.copy(deferred = outcome))
+                            continue
+                        }
                         is VerificationResult.Rejected -> {
                             accumulator.recordSkipped(
                                 BatchOutcomeReasonCodes.EMAIL_VERIFICATION_REJECTED,
@@ -1331,8 +1276,6 @@ class ManualInitialOutreachService(
                             continue
                         }
                         is VerificationResult.PolicySkipped -> {
-                            // I-2/I-3：供应商结果明确但不在本次放行集合内 —— 只记策略跳过，
-                            // 不打「邮箱异常」标签、不建/绑 contact、不选号、不发 SMTP；继续补足本轮成功数。
                             accumulator.recordSkipped(
                                 BatchOutcomeReasonCodes.EMAIL_VERIFICATION_POLICY_SKIP,
                                 "不在本次放行范围：$email"
@@ -1347,7 +1290,7 @@ class ManualInitialOutreachService(
                         }
                         is VerificationResult.ServiceFailure -> {
                             if (BatchEmailVerificationErrorCodes.isRecipientFailure(outcome.errorCode)) {
-                                log.warn("Email verification deferred for ORCID {}: {}", normOrcid, outcome.errorCode)
+                                log.warn("Email verification deferred after reverify for ORCID {}: {}", normOrcid, outcome.errorCode)
                                 try {
                                     batchEmailVerificationService.recordSend(
                                         outcome.rowId, BatchEmailVerificationSendStatus.SKIPPED,
@@ -1372,7 +1315,7 @@ class ManualInitialOutreachService(
                                     roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
                                 continue
                             }
-                            log.warn("Email verification service failure for ORCID {}: {}", normOrcid, outcome.errorCode)
+                            log.warn("Email verification service failure during deferred reverify for ORCID {}: {}", normOrcid, outcome.errorCode)
                             errors.add("邮箱验证服务故障：${outcome.errorCode}（$email）")
                             stopReason = outcome.errorCode
                             finalStatus = if (accumulator.success > 0) "PARTIAL_SUCCESS" else "FAILED"
@@ -1389,6 +1332,216 @@ class ManualInitialOutreachService(
                             break
                         }
                         is VerificationResult.Passed -> verified = outcome
+                    }
+                } else {
+                    if (!targetIterator.hasNext()) {
+                        if (pendingDeferredQueue.isEmpty()) break
+                        val nextDeadline = pendingDeferredQueue.first().deferred.nextReverifyAtNanos
+                        if (!verificationContext!!.awaitUntilNanos(nextDeadline)) {
+                            wasCancelled = true
+                            stopReason = "CANCELLED"
+                            midRoundStop = true
+                            break
+                        }
+                        continue
+                    }
+                    if (progressStore.isCancelled("MANUAL_INITIAL_OUTREACH", executionId)) {
+                        wasCancelled = true
+                        stopReason = "CANCELLED"
+                        midRoundStop = true
+                        break
+                    }
+                    val nextTarget = targetIterator.next()
+                    existingContact = nextTarget.first
+                    expert = nextTarget.second
+                    normOrcid = normalizeOrcid(expert.orcidId)
+                    if (!source.revalidate(expert, existingContact)) {
+                        accumulator.recordSkipped(BatchOutcomeReasonCodes.CANDIDATE_CHANGED)
+                        processedTotal++; roundProcessed++; roundRejected++
+                        continue
+                    }
+
+                    // I-1/I-3: 发现准入与显式条件已由统一 selector 在取页/重试构造时判定；
+                    // 这里保留廉价的内存类型复核，兜住任何绕过查询侧的残余路径。
+                    if (scope.mailType == BatchSendType.INTRODUCTION.name && !scope.matchesExpertType(expert)) {
+                        accumulator.recordSkipped(
+                            BatchOutcomeReasonCodes.EXPERT_NOT_SENDABLE,
+                            "研发类型不在本次选择范围内：${expert.orcidId}"
+                        )
+                        processedTotal++
+                        roundProcessed++
+                        roundRejected++
+                        updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
+                            "RUNNING", "研发类型不在本次选择范围内：${expert.orcidId}", errors, mode, roundNumber, config, runAccountStats,
+                            roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
+                        continue
+                    }
+
+                    val email = expert.email
+                    if (email.isNullOrBlank() || emailSuppressionService.isSuppressed(email)) {
+                        accumulator.recordSkipped(BatchOutcomeReasonCodes.SUPPRESSED, "已跳过抑制邮箱：${email ?: ""}")
+                        processedTotal++
+                        roundProcessed++
+                        roundRejected++
+                        updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
+                            "RUNNING", "已跳过抑制邮箱：${email ?: ""}", errors, mode, roundNumber, config, runAccountStats,
+                            roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
+                        continue
+                    }
+
+                    // I-3: 任一 expert_contact 行已有绑定（与绑定值是否在选中集合无关）→ 本次批量不发信、
+                    // 不重选号、不改绑。NEW 重试在目标构造时已过滤；ES 页在此发送前对同一 ORCID 重查。
+                    if (existingContact?.boundSenderAccountCode != null || hasBoundContact(normOrcid)) {
+                        accumulator.recordSkipped(
+                            BatchOutcomeReasonCodes.BOUND_SENDER_ALREADY_SET,
+                            "专家已绑定发件账号：${expert.orcidId}"
+                        )
+                        processedTotal++
+                        roundProcessed++
+                        roundRejected++
+                        updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
+                            "RUNNING", "已跳过已绑定发件账号：${expert.email}", errors, mode, roundNumber, config, runAccountStats,
+                            roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
+                        continue
+                    }
+
+                    // ── I-2/I-3/I-6：发送前邮箱验证 ──
+                    // 位于类型/抑制/已绑定门禁之后、选号之前：非通过目标不新建/绑定 contact、
+                    // 不写 PREPARED、不调用 SMTP、不计账号发送量；通过目标仍走原全部门禁。
+                    if (emailVerificationEnabled) {
+                        // I-3：验证前检查取消 —— 取消后不再插入明细、不发请求、不建行。
+                        if (progressStore.isCancelled("MANUAL_INITIAL_OUTREACH", executionId)) {
+                            wasCancelled = true
+                            stopReason = "CANCELLED"
+                            midRoundStop = true
+                            break
+                        }
+                        val outcome = try {
+                            batchEmailVerificationService.verify(
+                                verificationContext!!,
+                                EmailVerificationTarget(
+                                    expertDocId = expert.esDocId,
+                                    orcidId = normOrcid,
+                                    expertName = expert.displayName,
+                                    email = email
+                                ),
+                                // I-1/I-2：本次执行的放行集合来自启动快照（旧请求缺字段 = 三态全放行）。
+                                emailVerificationAllowedStates
+                            )
+                        } catch (e: EmailVerificationAuditException) {
+                            log.error("Email verification audit unavailable for ORCID {}: {}", normOrcid, e.message)
+                            errors.add("验证审计写入失败：${e.message.orEmpty().take(120)}")
+                            stopReason = STOP_EMAIL_VERIFY_AUDIT_FAILED
+                            finalStatus = if (accumulator.success > 0) "PARTIAL_SUCCESS" else "FAILED"
+                            midRoundStop = true
+                            break
+                        }
+                        when (outcome) {
+                            is VerificationResult.DeferredPoll -> {
+                                if (pendingDeferredQueue.size < verificationContext.deferredReverifyMaxQueueSize()) {
+                                    pendingDeferredQueue.addLast(
+                                        PendingDeferredVerification(existingContact, expert, normOrcid, outcome)
+                                    )
+                                    updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
+                                        "RUNNING", "邮箱验证后台处理中，已延后复查：$email", errors, mode, roundNumber, config, runAccountStats,
+                                        roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
+                                    continue
+                                }
+                                // 队列已满：立即落定 INCOMPLETE，避免内存堆积或残留 PENDING。
+                                try {
+                                    batchEmailVerificationService.finalizeDeferredIncomplete(verificationContext, outcome)
+                                } catch (e: EmailVerificationAuditException) {
+                                    errors.add("验证审计写入失败：${e.message.orEmpty().take(120)}")
+                                    stopReason = STOP_EMAIL_VERIFY_AUDIT_FAILED
+                                    finalStatus = if (accumulator.success > 0) "PARTIAL_SUCCESS" else "FAILED"
+                                    midRoundStop = true
+                                    break
+                                }
+                                accumulator.recordSkipped(
+                                    BatchOutcomeReasonCodes.EMAIL_VERIFICATION_DEFERRED,
+                                    "邮箱验证暂缓：${BatchEmailVerificationErrorCodes.INCOMPLETE}（$email）"
+                                )
+                                processedTotal++
+                                roundProcessed++
+                                roundRejected++
+                                updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
+                                    "RUNNING", "邮箱验证暂缓：${BatchEmailVerificationErrorCodes.INCOMPLETE}（$email）", errors, mode, roundNumber, config, runAccountStats,
+                                    roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
+                                continue
+                            }
+                            is VerificationResult.Rejected -> {
+                                accumulator.recordSkipped(
+                                    BatchOutcomeReasonCodes.EMAIL_VERIFICATION_REJECTED,
+                                    "邮箱验证未通过：$email"
+                                )
+                                processedTotal++
+                                roundProcessed++
+                                roundRejected++
+                                updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
+                                    "RUNNING", "已跳过邮箱验证未通过：$email", errors, mode, roundNumber, config, runAccountStats,
+                                    roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
+                                continue
+                            }
+                            is VerificationResult.PolicySkipped -> {
+                                // I-2/I-3：供应商结果明确但不在本次放行集合内 —— 只记策略跳过，
+                                // 不打「邮箱异常」标签、不建/绑 contact、不选号、不发 SMTP；继续补足本轮成功数。
+                                accumulator.recordSkipped(
+                                    BatchOutcomeReasonCodes.EMAIL_VERIFICATION_POLICY_SKIP,
+                                    "不在本次放行范围：$email"
+                                )
+                                processedTotal++
+                                roundProcessed++
+                                roundRejected++
+                                updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
+                                    "RUNNING", "已跳过不在本次放行范围的邮箱：$email", errors, mode, roundNumber, config, runAccountStats,
+                                    roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
+                                continue
+                            }
+                            is VerificationResult.ServiceFailure -> {
+                                if (BatchEmailVerificationErrorCodes.isRecipientFailure(outcome.errorCode)) {
+                                    log.warn("Email verification deferred for ORCID {}: {}", normOrcid, outcome.errorCode)
+                                    try {
+                                        batchEmailVerificationService.recordSend(
+                                            outcome.rowId, BatchEmailVerificationSendStatus.SKIPPED,
+                                            BatchOutcomeReasonCodes.EMAIL_VERIFICATION_DEFERRED
+                                        )
+                                    } catch (e: EmailVerificationAuditException) {
+                                        errors.add("验证审计写入失败：${e.message.orEmpty().take(120)}")
+                                        stopReason = STOP_EMAIL_VERIFY_AUDIT_FAILED
+                                        finalStatus = if (accumulator.success > 0) "PARTIAL_SUCCESS" else "FAILED"
+                                        midRoundStop = true
+                                        break
+                                    }
+                                    accumulator.recordSkipped(
+                                        BatchOutcomeReasonCodes.EMAIL_VERIFICATION_DEFERRED,
+                                        "邮箱验证暂缓：${outcome.errorCode}（$email）"
+                                    )
+                                    processedTotal++
+                                    roundProcessed++
+                                    roundRejected++
+                                    updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
+                                        "RUNNING", "邮箱验证暂缓：${outcome.errorCode}（$email）", errors, mode, roundNumber, config, runAccountStats,
+                                        roundNumber, roundProcessed, roundPassed, roundRejected, ignoreWarmup = ignoreWarmup, roundsPerRun = snapshot.roundsPerRun)
+                                    continue
+                                }
+                                log.warn("Email verification service failure for ORCID {}: {}", normOrcid, outcome.errorCode)
+                                errors.add("邮箱验证服务故障：${outcome.errorCode}（$email）")
+                                stopReason = outcome.errorCode
+                                finalStatus = if (accumulator.success > 0) "PARTIAL_SUCCESS" else "FAILED"
+                                midRoundStop = true
+                                break
+                            }
+                            is VerificationResult.Cancelled -> {
+                                outcome.rowId?.let {
+                                    recordVerificationSendQuietly(it, BatchEmailVerificationSendStatus.NOT_SENT, BatchOutcomeReasonCodes.CANCELLED)
+                                }
+                                wasCancelled = true
+                                stopReason = "CANCELLED"
+                                midRoundStop = true
+                                break
+                            }
+                            is VerificationResult.Passed -> verified = outcome
+                        }
                     }
                 }
 
@@ -1822,14 +1975,14 @@ class ManualInitialOutreachService(
                 }
                 // Throttle per mail (I-6 + dynamic rate limiter)
                 val intervalMs = accountRateLimiter.getIntervalMs(account.accountCode, provider, config.perMailIntervalMs)
-                if (intervalMs > 0 && roundPassed < roundQuota && !targetIterator.sourceExhausted &&
+                if (intervalMs > 0 && roundPassed < roundQuota && (!targetIterator.sourceExhausted || pendingDeferredQueue.isNotEmpty()) &&
                     !progressStore.isCancelled("MANUAL_INITIAL_OUTREACH", executionId)) {
                     try { Thread.sleep(intervalMs) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
                 }
             }
 
             if (midRoundStop) break
-            if (targetIterator.sourceExhausted) break
+            if (targetIterator.sourceExhausted && pendingDeferredQueue.isEmpty()) break
 
             // 5. Round end progress (I-8)
             updateProgressWithAccumulator(executionId, accumulator, processedTotal, totalEstimate,
@@ -1846,7 +1999,7 @@ class ManualInitialOutreachService(
 
             // 7. Round interval (I-6) — skip when the roundsPerRun budget is already spent
             if (roundNumber < effectiveRounds(snapshot, oneRoundOnly) && config.perRoundIntervalMs > 0 &&
-                !targetIterator.sourceExhausted && !progressStore.isCancelled("MANUAL_INITIAL_OUTREACH", executionId)) {
+                (!targetIterator.sourceExhausted || pendingDeferredQueue.isNotEmpty()) && !progressStore.isCancelled("MANUAL_INITIAL_OUTREACH", executionId)) {
                 try { Thread.sleep(config.perRoundIntervalMs) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
             }
         }
@@ -1855,6 +2008,50 @@ class ManualInitialOutreachService(
             finalStatus = if (accumulator.success > 0) "PARTIAL_SUCCESS" else "FAILED"
             errors.add("候选读取失败：${ex.message.orEmpty().take(160)}")
         } finally {
+            if (pendingDeferredQueue.isNotEmpty()) {
+                val cancelledNow = wasCancelled || progressStore.isCancelled("MANUAL_INITIAL_OUTREACH", executionId)
+                val aborted = cancelledNow || finalStatus == "FAILED" ||
+                    stopReason == STOP_EMAIL_VERIFY_AUDIT_FAILED ||
+                    stopReason == STOP_EMAIL_VERIFY_SEND_STATE_CONFLICT
+                while (pendingDeferredQueue.isNotEmpty()) {
+                    val item = pendingDeferredQueue.removeFirst()
+                    if (aborted || verificationContext == null) {
+                        recordVerificationSendQuietly(
+                            item.deferred.rowId,
+                            BatchEmailVerificationSendStatus.NOT_SENT,
+                            if (cancelledNow) BatchOutcomeReasonCodes.CANCELLED else BatchOutcomeReasonCodes.SEND_EXCEPTION
+                        )
+                    } else {
+                        try {
+                            batchEmailVerificationService.finalizeDeferredIncomplete(verificationContext, item.deferred)
+                            accumulator.recordSkipped(
+                                BatchOutcomeReasonCodes.EMAIL_VERIFICATION_DEFERRED,
+                                "邮箱验证暂缓：${BatchEmailVerificationErrorCodes.INCOMPLETE}（${item.deferred.normalizedEmail}）"
+                            )
+                            processedTotal++
+                        } catch (e: EmailVerificationAuditException) {
+                            log.error("Failed to finalize deferred verification row {}: {}", item.deferred.rowId, e.message)
+                            errors.add("验证审计写入失败：${e.message.orEmpty().take(120)}")
+                            stopReason = STOP_EMAIL_VERIFY_AUDIT_FAILED
+                            finalStatus = if (accumulator.success > 0) "PARTIAL_SUCCESS" else "FAILED"
+                        }
+                    }
+                }
+            }
+            verificationContext?.snapshotStats()?.let { stats ->
+                if (stats.http249Count > 0 || stats.cooldownSkips > 0 || stats.domainCircuitSkips > 0 || stats.deferredEnqueued > 0) {
+                    log.info(
+                        "Batch email verification summary executionId={}: http249={}, deferredEnqueued={}, deferredResolved={}, deferredExhausted={}, cooldownSkips={}, domainCircuitSkips={}",
+                        executionId,
+                        stats.http249Count,
+                        stats.deferredEnqueued,
+                        stats.deferredResolved,
+                        stats.deferredExhausted,
+                        stats.cooldownSkips,
+                        stats.domainCircuitSkips
+                    )
+                }
+            }
             try { targetIterator.close() } catch (ex: Exception) {
                 stopReason = "CANDIDATE_READ_FAILED"
                 finalStatus = if (accumulator.success > 0) "PARTIAL_SUCCESS" else "FAILED"
@@ -1880,6 +2077,13 @@ class ManualInitialOutreachService(
     }
 
     // ──── Private helpers ────
+    private data class PendingDeferredVerification(
+        val existingContact: ExpertContact?,
+        val expert: ExpertProfile,
+        val normOrcid: String,
+        val deferred: VerificationResult.DeferredPoll
+    )
+
     private fun effectiveRounds(snapshot: BatchExecutionSnapshot, oneRoundOnly: Boolean): Int {
         require(snapshot.roundSize > 0 && snapshot.roundsPerRun > 0) { "发送轮数和每轮成功额度必须为正数" }
         return if (oneRoundOnly) 1 else snapshot.roundsPerRun

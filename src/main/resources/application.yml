@@ -185,6 +185,17 @@ talent-introduction:
   discovery-verification:
     orcid-min-interval-ms: ${DISCOVERY_VERIFICATION_ORCID_MIN_INTERVAL_MS:200}
     orcid-max-rate-limit-attempts: ${DISCOVERY_VERIFICATION_ORCID_MAX_RATE_LIMIT_ATTEMPTS:50}
+  email-verification:
+    accept-all: ${EMAILABLE_ACCEPT_ALL:false}
+    timeout-seconds: ${EMAILABLE_TIMEOUT_SECONDS:10}
+    incomplete-cooldown-hours: ${EMAILABLE_INCOMPLETE_COOLDOWN_HOURS:24}
+    domain-failure-circuit-threshold: ${EMAILABLE_DOMAIN_CIRCUIT_THRESHOLD:2}
+    deferred-reverify-enabled: ${EMAILABLE_DEFERRED_REVERIFY_ENABLED:true}
+    deferred-reverify-delay-ms: ${EMAILABLE_DEFERRED_REVERIFY_DELAY_MS:30000}
+    deferred-reverify-window-ms: ${EMAILABLE_DEFERRED_REVERIFY_WINDOW_MS:270000}
+    deferred-reverify-max-queue-size: ${EMAILABLE_DEFERRED_REVERIFY_MAX_QUEUE_SIZE:50}
+    max-attempts-per-email: ${EMAILABLE_MAX_ATTEMPTS_PER_EMAIL:4}
+    sync-retry-delays-ms: ${EMAILABLE_SYNC_RETRY_DELAYS_MS:2000,4000,8000}
   expert-discovery:
     enabled: ${EXPERT_DISCOVERY_ENABLED:true}
     # I-6: 两小时一次（北京时间 00:00、02:00…22:00）；@Scheduled 注解显式 zone=Asia/Shanghai，

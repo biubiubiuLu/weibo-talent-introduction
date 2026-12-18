@@ -590,6 +590,23 @@ describe("batch email verification detail area (I-2 / I-3 / I-4 / S-2)", () => {
         assert.ok(html.includes("验证时间："));
     });
 
+    it("cooldown and domain-deferred codes render Chinese labels with deferred badge", () => {
+        const { sandbox, elements } = verificationSandbox();
+        sandbox.renderBatchEmailVerification(
+            verificationPayload({
+                items: [
+                    verificationRow({ id: 10, decision: "ERROR", providerState: null, providerReason: null, errorCode: "EMAIL_VERIFY_COOLDOWN", requestCount: 0, sendStatus: "SKIPPED", sendReason: "EMAIL_VERIFICATION_DEFERRED", tagStatus: "NOT_REQUIRED" }),
+                    verificationRow({ id: 11, decision: "ERROR", providerState: null, providerReason: null, errorCode: "EMAIL_VERIFY_DOMAIN_DEFERRED", requestCount: 0, sendStatus: "SKIPPED", sendReason: "EMAIL_VERIFICATION_DEFERRED", tagStatus: "NOT_REQUIRED" })
+                ]
+            }),
+            "SUCCESS"
+        );
+        const html = elements.get("batchLogEmailVerificationRows").innerHTML;
+        assert.ok(html.includes("近期验证未完成，冷却暂缓（EMAIL_VERIFY_COOLDOWN）"));
+        assert.ok(html.includes("同域名连续未完成，本批暂缓（EMAIL_VERIFY_DOMAIN_DEFERRED）"));
+        assert.ok(html.includes('<span class="badge warn">验证暂缓</span>'));
+    });
+
     it("history reuse shows the original time, zero requests and escaped source id", () => {
         const { sandbox } = verificationSandbox();
         const row = verificationRow({ reusedFromId: 42, requestCount: 0, sendStatus: "NOT_SENT" });

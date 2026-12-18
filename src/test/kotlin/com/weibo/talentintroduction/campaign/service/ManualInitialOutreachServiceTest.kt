@@ -7234,7 +7234,9 @@ class ManualInitialOutreachServiceTest {
         listOf(
             BatchEmailVerificationErrorCodes.INCOMPLETE,
             BatchEmailVerificationErrorCodes.TIMEOUT,
-            BatchEmailVerificationErrorCodes.BAD_RESPONSE
+            BatchEmailVerificationErrorCodes.BAD_RESPONSE,
+            BatchEmailVerificationErrorCodes.COOLDOWN,
+            BatchEmailVerificationErrorCodes.DOMAIN_DEFERRED
         ).forEach {
             assertTrue(BatchEmailVerificationErrorCodes.isRecipientFailure(it), it)
             assertFalse(BatchEmailVerificationErrorCodes.isGlobalFailure(it), it)
@@ -7267,6 +7269,94 @@ class ManualInitialOutreachServiceTest {
         Mockito.verify(batchEmailVerificationService, Mockito.times(1))
             .verify(anyValue(verificationContext), anyValue(verificationTarget()), anyAllowedStates())
         Mockito.verify(mailDeliveryService, Mockito.never()).send(anyValue(account), anyValue(ComposedMail("", "", "")))
+    }
+
+    @Test
+    fun `deferred 249 target yields to next candidate and sends once reverify passes`() {
+        val account = account("chen")
+        val slow = expert("0001", "slow@astrin.uz")
+        val fast = expert("0002", "fast@example.org")
+        stubIntroSendPipeline(account, listOf(slow, fast))
+        Mockito.`when`(introductionMailComposer.compose(eqValue("chen"), anyValue(expert("", "")), Mockito.isNull(), anyBooleanValue()))
+            .thenAnswer { invocation ->
+                val e = invocation.getArgument<ExpertProfile>(1)
+                ComposedMail(e.email.orEmpty(), "Subject", "Body")
+            }
+        Mockito.`when`(
+            batchEmailVerificationService.beginExecution(Mockito.anyLong(), anyValue<() -> Boolean>({ false }))
+        ).thenReturn(verificationContext)
+        Mockito.`when`(batchEmailVerificationService.markSending(Mockito.anyLong())).thenReturn(true)
+        val nowNanos = System.nanoTime()
+        val deferred = VerificationResult.DeferredPoll(
+            rowId = 601L,
+            target = EmailVerificationTarget(slow.esDocId, "0001", slow.displayName, "slow@astrin.uz"),
+            normalizedEmail = "slow@astrin.uz",
+            allowedStates = setOf("deliverable", "risky", "unknown"),
+            attempt = 1,
+            first249Nanos = nowNanos,
+            nextReverifyAtNanos = nowNanos
+        )
+        Mockito.`when`(
+            batchEmailVerificationService.verify(anyValue(verificationContext), anyValue(verificationTarget()), anyAllowedStates())
+        ).thenAnswer { invocation ->
+            val t = invocation.getArgument<EmailVerificationTarget>(1)
+            if (t.email == "slow@astrin.uz") deferred else VerificationResult.Passed(602L, t.email)
+        }
+        Mockito.`when`(
+            batchEmailVerificationService.reverifyDeferred(anyValue(verificationContext), anyValue(deferred), Mockito.eq(false))
+        ).thenReturn(VerificationResult.Passed(601L, "slow@astrin.uz"))
+
+        val result = service.run(introSnapshotWithVerification(roundSize = 2), 12345L, ExecutionMode.MANUAL, oneRoundOnly = true)
+
+        assertEquals(2, result.sent)
+        assertEquals(0, result.skipped)
+        Mockito.verify(batchEmailVerificationService).reverifyDeferred(
+            anyValue(verificationContext), eqValue(deferred), Mockito.eq(false)
+        )
+        Mockito.verify(batchEmailVerificationService).recordSend(601L, "SENT", null)
+        Mockito.verify(batchEmailVerificationService).recordSend(602L, "SENT", null)
+    }
+
+    @Test
+    fun `remaining deferred 249 targets are finalized as incomplete when round quota finishes`() {
+        val account = account("chen")
+        val slow = expert("0001", "slow@astrin.uz")
+        val fast = expert("0002", "fast@example.org")
+        stubIntroSendPipeline(account, listOf(slow, fast))
+        Mockito.`when`(introductionMailComposer.compose(eqValue("chen"), anyValue(expert("", "")), Mockito.isNull(), anyBooleanValue()))
+            .thenAnswer { invocation ->
+                val e = invocation.getArgument<ExpertProfile>(1)
+                ComposedMail(e.email.orEmpty(), "Subject", "Body")
+            }
+        Mockito.`when`(
+            batchEmailVerificationService.beginExecution(Mockito.anyLong(), anyValue<() -> Boolean>({ false }))
+        ).thenReturn(verificationContext)
+        Mockito.`when`(batchEmailVerificationService.markSending(Mockito.anyLong())).thenReturn(true)
+        val nowNanos = System.nanoTime()
+        val deferred = VerificationResult.DeferredPoll(
+            rowId = 701L,
+            target = EmailVerificationTarget(slow.esDocId, "0001", slow.displayName, "slow@astrin.uz"),
+            normalizedEmail = "slow@astrin.uz",
+            allowedStates = setOf("deliverable", "risky", "unknown"),
+            attempt = 1,
+            first249Nanos = nowNanos,
+            nextReverifyAtNanos = nowNanos + 60_000_000_000L
+        )
+        Mockito.`when`(
+            batchEmailVerificationService.verify(anyValue(verificationContext), anyValue(verificationTarget()), anyAllowedStates())
+        ).thenAnswer { invocation ->
+            val t = invocation.getArgument<EmailVerificationTarget>(1)
+            if (t.email == "slow@astrin.uz") deferred else VerificationResult.Passed(702L, t.email)
+        }
+
+        val result = service.run(introSnapshotWithVerification(roundSize = 1), 12345L, ExecutionMode.MANUAL, oneRoundOnly = true)
+
+        assertEquals(1, result.sent)
+        assertEquals(1, result.skipped)
+        assertEquals(1, result.outcome?.skippedReasons?.get(BatchOutcomeReasonCodes.EMAIL_VERIFICATION_DEFERRED)?.count)
+        Mockito.verify(batchEmailVerificationService).finalizeDeferredIncomplete(anyValue(verificationContext), eqValue(deferred))
+        Mockito.verify(batchEmailVerificationService, Mockito.never())
+            .reverifyDeferred(anyValue(verificationContext), anyValue(deferred), Mockito.anyBoolean())
     }
 
     @Test

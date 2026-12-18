@@ -95,6 +95,33 @@ class BatchEmailVerificationRepository(private val jdbcTemplate: JdbcTemplate) {
     fun findReusable(email: String, now: LocalDateTime): BatchEmailVerificationRow? =
         findReusableByEmails(listOf(email), now).firstOrNull()
 
+    /**
+     * 跨执行冷却查询：返回在 `(cutoff, now]` 窗口内因真实物理调用（`TIMEOUT` 且 `request_count > 0`，
+     * 或 `INCOMPLETE` 且 `request_count >= 2`）失败、且之后尚无更新明确结果（PASS/SKIP）的规范化邮箱。
+     * 复用 `idx_batch_email_verification_email_time`；冷却/域熔断产生的 `request_count = 0` 行不会续命冷却期。
+     */
+    fun findCoolingDownDeferredEmails(
+        emails: List<String>,
+        cutoff: LocalDateTime,
+        now: LocalDateTime
+    ): Set<String> {
+        require(emails.size <= MAX_HISTORY_EMAILS) { "cooldown query accepts at most $MAX_HISTORY_EMAILS emails" }
+        if (emails.isEmpty() || !cutoff.isBefore(now)) return emptySet()
+        val placeholders = emails.joinToString(",") { "?" }
+        val sql = FIND_COOLING_DOWN_DEFERRED_EMAILS_SQL.replace(EMAIL_PLACEHOLDERS, placeholders)
+        val arguments = ArrayList<Any>(emails.size + 4)
+        arguments.addAll(emails)
+        arguments.add(cutoff)
+        arguments.add(now)
+        arguments.add(cutoff)
+        arguments.add(now)
+        return jdbcTemplate.query(sql, { rs, _ -> rs.getString("email") }, *arguments.toTypedArray()).toSet()
+    }
+
+    /** 单邮箱冷却检查，与 [findCoolingDownDeferredEmails] 共用同一 SQL 语义。 */
+    fun isInDeferredCooldown(email: String, cutoff: LocalDateTime, now: LocalDateTime): Boolean =
+        email in findCoolingDownDeferredEmails(listOf(email), cutoff, now)
+
     /** 复制验证结论及原始时间，不复制其它专家的发送/标签结果。 */
     fun recordReusedDecision(
         id: Long, sourceId: Long, decision: String, providerState: String?,
@@ -230,6 +257,28 @@ class BatchEmailVerificationRepository(private val jdbcTemplate: JdbcTemplate) {
                        AND (n.checked_at > v.checked_at OR (n.checked_at = v.checked_at AND n.id > v.id))
                )
              ORDER BY v.email
+        """
+
+        private const val FIND_COOLING_DOWN_DEFERRED_EMAILS_SQL = """
+            SELECT DISTINCT v.email
+              FROM batch_email_verification v
+             WHERE v.email IN (/* EMAILS */)
+               AND v.checked_at > ? AND v.checked_at <= ?
+               AND v.decision = 'ERROR'
+               AND v.reused_from_id IS NULL
+               AND (
+                    (v.error_code = 'EMAIL_VERIFY_TIMEOUT' AND v.request_count > 0)
+                 OR (v.error_code = 'EMAIL_VERIFY_INCOMPLETE' AND v.request_count >= 2)
+               )
+               AND NOT EXISTS (
+                    SELECT 1
+                      FROM batch_email_verification n
+                     WHERE n.email = v.email
+                       AND n.checked_at > ? AND n.checked_at <= ?
+                       AND n.request_count > 0 AND n.reused_from_id IS NULL AND n.error_code IS NULL
+                       AND n.decision IN ('PASS', 'SKIP')
+                       AND (n.checked_at > v.checked_at OR (n.checked_at = v.checked_at AND n.id > v.id))
+               )
         """
 
         private const val RECORD_REUSED_DECISION_SQL = """
@@ -422,11 +471,13 @@ object BatchEmailVerificationErrorCodes {
     const val RATE_LIMITED = "EMAIL_VERIFY_RATE_LIMITED"
     const val TIMEOUT = "EMAIL_VERIFY_TIMEOUT"
     const val INCOMPLETE = "EMAIL_VERIFY_INCOMPLETE"
+    const val COOLDOWN = "EMAIL_VERIFY_COOLDOWN"
+    const val DOMAIN_DEFERRED = "EMAIL_VERIFY_DOMAIN_DEFERRED"
     const val BAD_RESPONSE = "EMAIL_VERIFY_BAD_RESPONSE"
     const val SERVICE_ERROR = "EMAIL_VERIFY_SERVICE_ERROR"
     const val AUDIT_FAILED = "EMAIL_VERIFY_AUDIT_FAILED"
 
-    private val recipientFailures = setOf(INCOMPLETE, TIMEOUT, BAD_RESPONSE)
+    private val recipientFailures = setOf(INCOMPLETE, TIMEOUT, BAD_RESPONSE, COOLDOWN, DOMAIN_DEFERRED)
     private val globalFailures = setOf(AUTH_ERROR, NO_CREDITS, RATE_LIMITED, SERVICE_ERROR, AUDIT_FAILED)
 
     fun isRecipientFailure(code: String): Boolean = code in recipientFailures
