@@ -653,12 +653,16 @@ class ExpertDiscoveryServiceTest {
         Mockito.verify(indexWriterService, Mockito.times(1)).indexToRaw(Mockito.anyString(), Mockito.anyMap())
     }
 
-    /** Real ES writer and controlled storage transport, including atomic conflicts and email dedup. */
-    private fun installOwnershipStorage(): MutableMap<String, Map<String, Any?>> {
-        val docs = linkedMapOf<String, Map<String, Any?>>()
+    private fun installRealIndexWriter() {
         indexWriterService = ExpertIndexWriterService(restTemplate, esProperties, indexService, objectMapper,
             Mockito.mock(com.weibo.talentintroduction.expert.service.ExpertPromotionAuditService::class.java),
             Mockito.mock(com.weibo.talentintroduction.campaign.repository.ExpertContactRepository::class.java))
+    }
+
+    /** Real ES writer and controlled storage transport, including atomic conflicts and email dedup. */
+    private fun installOwnershipStorage(): MutableMap<String, Map<String, Any?>> {
+        val docs = linkedMapOf<String, Map<String, Any?>>()
+        installRealIndexWriter()
         Mockito.doAnswer { invocation ->
             val url = invocation.getArgument<String>(0)
             assertTrue(url.endsWith("?op_type=create"), url)
@@ -4515,6 +4519,7 @@ class ExpertDiscoveryServiceTest {
 
     @Test
     fun `promoteRawToCandidateWithEmail skips when CANDIDATE already exists`() {
+        installRealIndexWriter()
         val svc = createService()
         DiscoveryMockHelper.stubEsCandidateHeadExists(restTemplate)
 
@@ -4614,6 +4619,7 @@ class ExpertDiscoveryServiceTest {
 
     @Test
     fun `promoteRawToCandidateWithEmail promotes when CANDIDATE does not exist`() {
+        installRealIndexWriter()
         val svc = createService()
 
         val rawExpert = com.weibo.talentintroduction.expert.domain.ExpertProfile(
@@ -4646,6 +4652,7 @@ class ExpertDiscoveryServiceTest {
 
     @Test
     fun `promoteRawToCandidateWithEmail fails closed on HEAD server error`() {
+        installRealIndexWriter()
         val svc = createService()
         DiscoveryMockHelper.stubEsHeadServerError(restTemplate)
 
