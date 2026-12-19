@@ -59,7 +59,8 @@ class ExpertContactManagementController(
     private val expertMaterialService: ExpertMaterialService,
     // 06：人物聚合分支的只读关系解析服务；默认 null 保持既有直接构造测试不变，分支内 requireNotNull 兜底。
     private val personQueryService: DiscoveryPersonQueryService? = null,
-    private val expertRoleBindingService: ExpertRoleBindingService? = null
+    private val expertRoleBindingService: ExpertRoleBindingService? = null,
+    private val coverageService: com.weibo.talentintroduction.campaign.service.MaterialCoverageService? = null
 ) {
     @GetMapping
     fun listContacts(
@@ -73,12 +74,14 @@ class ExpertContactManagementController(
         @RequestParam(required = false, defaultValue = "false") groupDiscoveredPersons: Boolean = false,
         // 仅在 groupDiscoveredPersons=true 时于成员级生效的邮箱域名条件（旧分支不读该参数）。
         @RequestParam(required = false) emailDomain: String? = null,
-        @RequestParam(required = false) boundRole: String? = null
+        @RequestParam(required = false) boundRole: String? = null,
+        @RequestParam(required = false) materialFilter: String? = null
     ): ExpertContactListResponse {
         val normalizedReplyMode = replyMode?.takeIf { it == "AUTO" || it == "MANUAL" }
+        val coverage = materialFilter?.let { requireNotNull(coverageService).read(it) }
         val rawContacts = service.listContacts(
             campaignId, status, operatorStatus, needsAttention, normalizedReplyMode, followUpMarked
-        )
+        ).filter { coverage?.accepts(it.id) != false }
         val roleFilter = ExpertRoleBindingService.parseFilter(boundRole)
         val allRoleMap = expertRoleBindingService
             ?.findByExpertKeys(rawContacts.map { it.orcidId })
@@ -98,7 +101,8 @@ class ExpertContactManagementController(
                     val binding = allRoleMap[ExpertIdNormalizer.normalize(c.orcidId)]
                     c.toResponse(boundRoleCode = binding?.roleCode, boundRoleName = binding?.roleDisplayName)
                 },
-                totalCount = contacts.size.toLong()
+                totalCount = contacts.size.toLong(),
+                materialCoverage = coverage?.page(contacts.mapNotNull { it.id }).orEmpty()
             )
         }
 
@@ -136,7 +140,8 @@ class ExpertContactManagementController(
             },
             totalCount = grouped.size.toLong(),
             groupDiscoveredPersons = true,
-            groupedPersons = grouped
+            groupedPersons = grouped,
+            materialCoverage = coverage?.page(members.mapNotNull { it.id }).orEmpty()
         )
     }
 
@@ -326,6 +331,12 @@ class ExpertContactManagementController(
         expertMaterialService.updateStatus(contactId, materialCode, request.status)
 
     // 02 (I-4): 材料索取固定 5 项独立路由，与 06 占用的 GET /materials（上传文件分页）路径分离。
+    @GetMapping("/{contactId}/material-coverage")
+    fun materialCoverage(@PathVariable contactId: Long): Set<String> {
+        expertMaterialService.listMaterialRequests(contactId)
+        return requireNotNull(coverageService).read("ALL", contactId).entries[contactId].orEmpty()
+    }
+
     @GetMapping("/{contactId}/material-requests")
     fun listMaterialRequests(@PathVariable contactId: Long): List<ExpertMaterialRequestItem> =
         expertMaterialService.listMaterialRequests(contactId)
@@ -522,7 +533,8 @@ data class ExpertContactListResponse(
     val totalCount: Long,
     // 06：默认 false 保持旧客户端契约；true 时 totalCount 为人数、groupedPersons 为分页/展示单元。
     val groupDiscoveredPersons: Boolean = false,
-    val groupedPersons: List<GroupedContactPerson> = emptyList()
+    val groupedPersons: List<GroupedContactPerson> = emptyList(),
+    val materialCoverage: Map<Long, Set<String>> = emptyMap()
 )
 
 /**

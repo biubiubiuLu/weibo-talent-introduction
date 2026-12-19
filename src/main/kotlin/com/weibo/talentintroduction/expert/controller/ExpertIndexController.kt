@@ -61,7 +61,8 @@ class ExpertIndexController(
     private val operatorStatusReconcileService: OperatorStatusReconcileService? = null,
     // 06：人物口径只读查询服务（列表/计数/聚合与人物详情）。尾部可空默认，端点内 requireNotNull 兜底。
     private val personQueryService: DiscoveryPersonQueryService? = null,
-    private val expertRoleBindingService: ExpertRoleBindingService? = null
+    private val expertRoleBindingService: ExpertRoleBindingService? = null,
+    private val coverageService: com.weibo.talentintroduction.campaign.service.MaterialCoverageService? = null
 ) {
     @GetMapping
     fun listExperts(
@@ -79,10 +80,12 @@ class ExpertIndexController(
         @RequestParam(required = false) hasField: List<String>? = null,
         @RequestParam(required = false) discipline: String? = null,
         @RequestParam(required = false) expertType: List<String>? = null,
-        @RequestParam(required = false) boundRole: String? = null
+        @RequestParam(required = false) boundRole: String? = null,
+        @RequestParam(required = false) materialFilter: String? = null
     ): ExpertListResponse {
         val roleFilter = ExpertRoleBindingService.parseFilter(boundRole)
-        val includeOrcidIds = when (roleFilter) {
+        val coverage = materialFilter?.let { requireNotNull(coverageService).read(it) }
+        var includeOrcidIds = when (roleFilter) {
             is BoundRoleFilter.Role -> {
                 val keys = expertRoleBindingService?.findExpertKeysByRole(roleFilter.roleCode).orEmpty()
                 if (keys.isEmpty()) return ExpertListResponse(emptyList(), 0L)
@@ -90,13 +93,18 @@ class ExpertIndexController(
             }
             else -> null
         }
-        val excludeOrcidIds = when (roleFilter) {
+        var excludeOrcidIds = when (roleFilter) {
             is BoundRoleFilter.Unassigned -> {
                 val keys = expertRoleBindingService?.findAllBoundExpertKeys().orEmpty()
                 ExpertRoleBindingService.expandEsOrcidVariants(keys)
             }
             else -> null
         }
+        if (coverage != null && coverage.ids.isNotEmpty()) {
+            val keys = ExpertRoleBindingService.expandEsOrcidVariants(requireNotNull(coverageService).orcids(coverage.ids))
+            if (coverage.exclude) excludeOrcidIds = excludeOrcidIds.orEmpty() + keys
+            else includeOrcidIds = includeOrcidIds?.intersect(keys.toSet())?.toList() ?: keys
+        } else if (coverage?.exclude == false) return ExpertListResponse(emptyList(), 0L)
         val result = requirePersonQuery().searchPersons(
             level = level,
             size = size,
@@ -142,7 +150,8 @@ class ExpertIndexController(
                 boundRoleName = roleBinding?.roleDisplayName
             )
         }
-        return ExpertListResponse(experts = experts, totalHits = result.totalHits)
+        return ExpertListResponse(experts = experts, totalHits = result.totalHits,
+            materialCoverage = coverage?.page(experts.mapNotNull { it.contactId }).orEmpty())
     }
 
     @PostMapping("/reindex-applications")
@@ -429,7 +438,8 @@ class ExpertIndexController(
 
 data class ExpertListResponse(
     val experts: List<ExpertIndexResponse>,
-    val totalHits: Long
+    val totalHits: Long,
+    val materialCoverage: Map<Long, Set<String>> = emptyMap()
 )
 
 data class ReindexResult(

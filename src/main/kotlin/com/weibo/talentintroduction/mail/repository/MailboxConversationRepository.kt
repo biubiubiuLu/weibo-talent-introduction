@@ -110,7 +110,9 @@ class MailboxConversationRepository(
         val staleFollowUpCutoff: LocalDateTime? = null,
         val meetingFilter: String = "ALL",
         val sortBy: String = "DEFAULT",
-        val boundRole: String = ExpertRoleBindingService.FILTER_ALL
+        val boundRole: String = ExpertRoleBindingService.FILTER_ALL,
+        val materialIds: Set<Long> = emptySet(),
+        val materialExclude: Boolean = true
     )
 
     data class ConversationSummarySqlRow(
@@ -960,6 +962,9 @@ class MailboxConversationRepository(
     private fun expertPredicates(username: String, filter: ConversationFilter, eligibility: MembershipEligibility): String {
         val clauses = mutableListOf<String>()
         clauses += "ec.archived_at IS NULL"
+        if (filter.materialIds.isNotEmpty()) {
+            clauses += if (filter.materialExclude) "ec.id NOT IN (:materialIds)" else "ec.id IN (:materialIds)"
+        } else if (!filter.materialExclude) clauses += "1=0"
         if (filter.accessLevel != "ALL") {
             clauses += "EXISTS (SELECT 1 FROM expert_mail_read_access a WHERE a.expert_contact_id=ec.id AND a.username='user1' AND a.access_level=:accessLevel)"
         }
@@ -1166,6 +1171,7 @@ class MailboxConversationRepository(
             .addValue("username", username)
             .addValue("accessLevel", filter.accessLevel)
             .addValue("boundRole", filter.boundRole)
+            .addValue("materialIds", filter.materialIds)
             .addValue("accountCodes", filter.accountCodes)
             .addValue("accountCode", filter.accountCode)
             .addValue("q", filter.q?.takeIf { it.isNotBlank() })

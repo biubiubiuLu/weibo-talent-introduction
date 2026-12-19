@@ -9623,6 +9623,8 @@ if (typeof window !== "undefined") {
 }
 
 async function loadContacts() {
+    const materialFilter = $("#coverageFilter")?.dataset?.filter || "ALL";
+    let coverage = {};
     if (typeof loadExpertRoleOptions === "function") loadExpertRoleOptions();
     const level = $("#expertIndexLevel").value;
     const size = Number($("#expertIndexSize").value || "50");
@@ -9746,7 +9748,10 @@ async function loadContacts() {
         // 未返回新分组模式的旧响应保持既有前端过滤/切片行为。
         params.set("groupDiscoveredPersons", "true");
         if (emailDomain) params.set("emailDomain", emailDomain);
+        params.set("materialFilter", materialFilter);
         const data = await api(`/api/expert-contacts?${params}`);
+        if (materialFilter !== ($("#coverageFilter")?.dataset?.filter || "ALL")) return;
+        coverage = data.materialCoverage || {};
         const groupedPersons = Array.isArray(data.groupedPersons) ? data.groupedPersons : null;
         let rows;
         if (data.groupDiscoveredPersons === true && groupedPersons) {
@@ -9829,7 +9834,10 @@ async function loadContacts() {
         if (citationMin) params.set("citationCountMin", citationMin);
         if (recentYears) params.set("recentYears", recentYears);
         hasField.forEach((f) => params.append("hasField", f));
+        params.set("materialFilter", materialFilter);
         const data = await api(`/api/experts?${params}`);
+        if (materialFilter !== ($("#coverageFilter")?.dataset?.filter || "ALL")) return;
+        coverage = data.materialCoverage || {};
         const rawExperts = data.experts || data;
         totalHits = data.totalHits ?? rawExperts.length;
         contacts = rawExperts.map(e => ({
@@ -9890,7 +9898,7 @@ async function loadContacts() {
             return new Date(b.updatedAt) - new Date(a.updatedAt);
         });
     }
-    if (state.pinnedContactEntry && Number(state.pinnedContactEntry.contactId) === Number(state.selectedContactId)) {
+    if (materialFilter === "ALL" && state.pinnedContactEntry && Number(state.pinnedContactEntry.contactId) === Number(state.selectedContactId)) {
         const pinned = state.pinnedContactEntry;
         const alreadyListed = contacts.some(item =>
             (pinned.contactId != null && Number(item.contactId) === Number(pinned.contactId))
@@ -9898,6 +9906,7 @@ async function loadContacts() {
         );
         if (!alreadyListed) contacts.unshift(pinned);
     }
+    contacts.forEach(contact => { contact.coverage = coverage[contact.contactId] || []; });
     state.contacts = contacts;
     state.contactsTotalHits = totalHits;
 
@@ -9987,6 +9996,7 @@ function renderContactListItems() {
                     ${typeof canArchiveExperts === "function" && canArchiveExperts() && contact.contactId
                         ? `<button type="button" class="button small" data-action="archive-expert" data-id="${Number(contact.contactId)}">删除</button>`
                         : ""}
+                    ${typeof MaterialCoverage !== "undefined" ? MaterialCoverage.badge(contact.coverage) : ""}
                     ${badge(status, statusType)}
                 </div>
                 ${contact.employment || tagsHtml || hIndexBadge || enrichedBadge || bindingText || boundRoleBadge || expertTypeChip ? `
@@ -14847,7 +14857,7 @@ function renderExpertMaterialRow(materials, contactId) {
     }).join("");
     return `
         <div class="contact-head-status-row" id="expertMaterialRow" data-contact-id="${escapeHtml(contactId)}">
-            <span class="contact-head-label">材料</span>
+            <div class="coverage-detail"></div><span class="contact-head-label">人工记录</span>
             <div class="expert-material-tags" aria-label="专家材料状态">
                 ${tags}
             </div>
@@ -14893,6 +14903,10 @@ async function saveExpertMaterialStatus(button) {
             body: JSON.stringify({ status })
         });
         row.outerHTML = renderExpertMaterialRow(materials, contactId);
+        if (typeof MaterialCoverage !== "undefined") {
+            MaterialCoverage.detail($("#expertMaterialRow"));
+            document.dispatchEvent(new CustomEvent("material-coverage-change", {detail:contactId}));
+        }
     } finally {
         items.forEach((item) => {
             if (item.isConnected) item.disabled = false;
@@ -20812,6 +20826,7 @@ function bindEvents() {
         const active = [
             $("#expertSortBy").value !== "",
             $("#expertIndexLevel").value !== "CANDIDATE",
+            ($("#coverageFilter")?.dataset?.filter || "ALL") !== "ALL",
             $("#contactStatusFilter").value !== "",
             $("#contactNeedsAttentionFilter").value !== "",
             $("#contactReplyModeFilter").value !== "",
@@ -20844,6 +20859,16 @@ function bindEvents() {
     $("#contactClearFiltersBtn")?.addEventListener("click", () => {
         resetAllContactFilters();
         updateFilterBadge();
+    });
+    document.addEventListener("material-coverage-change", () => {
+        if (state.view === "contacts") loadContacts().catch(error => showStatus(error.message, "error"));
+    });
+    $("#coverageFilter")?.addEventListener("click", event => {
+        const button = event.currentTarget;
+        MaterialCoverage.open(button, value => {
+            MaterialCoverage.set(button, value);
+            reloadContactsFromStart();
+        });
     });
     bindContactQuickSearch(updateFilterBadge);
     ["expertIndexLevel", "expertIndexSize", "contactNeedsAttentionFilter", "contactReplyModeFilter",
@@ -23760,6 +23785,8 @@ function closeContactQuickSearchDropdown() {
 }
 
 function resetAllContactFilters() {
+    const coverageButton = $("#coverageFilter");
+    if (coverageButton) MaterialCoverage.set(coverageButton, "ALL");
     const defaults = {
         expertSortBy: "",
         expertIndexLevel: "CANDIDATE",

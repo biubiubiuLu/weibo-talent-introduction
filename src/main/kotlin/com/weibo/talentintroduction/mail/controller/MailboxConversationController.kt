@@ -221,7 +221,8 @@ data class ConversationListResponse(
     val filterCounts: ConversationFilterCounts? = null,
     val serverNowMs: Long = System.currentTimeMillis(),
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
-    val expertTagsByContact: Map<Long, List<String>?>? = null
+    val expertTagsByContact: Map<Long, List<String>?>? = null,
+    val materialCoverage: Map<Long, Set<String>> = emptyMap()
 )
 
 data class ConversationFilterCounts(
@@ -362,7 +363,8 @@ class MailboxConversationController(
         @RequestParam(defaultValue = "false") staleFollowUpOnly: Boolean = false,
         @RequestParam(defaultValue = "ALL") meetingFilter: String = "ALL",
         @RequestParam(defaultValue = "DEFAULT") sortBy: String = "DEFAULT",
-        @RequestParam(required = false) boundRole: String? = null
+        @RequestParam(required = false) boundRole: String? = null,
+        @RequestParam(required = false) materialFilter: String? = null
     ): ConversationListResponse = conversationService.listConversations(
         username = sessionUsername(request),
         q = q,
@@ -391,7 +393,8 @@ class MailboxConversationController(
         staleFollowUpOnly = staleFollowUpOnly,
         meetingFilter = meetingFilter,
         sortBy = sortBy,
-        boundRole = boundRole
+        boundRole = boundRole,
+        materialFilter = materialFilter
     )
 
     @GetMapping("/{contactId}/messages")

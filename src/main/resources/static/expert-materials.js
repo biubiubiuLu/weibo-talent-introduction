@@ -1473,6 +1473,11 @@
             await cfg.api(url, {timeoutMs:90000, method:action === "info" ? "PUT" : action === "delete" ? "DELETE" : "POST",
                 ...(action === "info" ? {body:JSON.stringify(payload)} : {})});
             store.selection.delete(Number(item.attachmentId));
+            if (typeof window !== "undefined" && window.MaterialCoverage) {
+                const row = document.getElementById("expertMaterialRow");
+                if (Number(row?.dataset.contactId) === Number(store.contactId)) window.MaterialCoverage.detail(row);
+                document.dispatchEvent(new CustomEvent("material-coverage-change", {detail:store.contactId}));
+            }
         } catch (err) { failure = err.message || "操作失败，请重试"; }
         finally {
             store.fileBusy = null;

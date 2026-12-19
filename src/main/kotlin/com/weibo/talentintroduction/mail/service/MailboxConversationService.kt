@@ -65,7 +65,8 @@ class MailboxConversationService(
     private val outboundAttachmentService: OutboundAttachmentService? = null,
     private val manualReplyAttempts: ManualReplySendAttemptService? = null,
     private val emailAliases: com.weibo.talentintroduction.campaign.repository.ExpertEmailAliasRepository? = null,
-    private val expertRoleBindingService: ExpertRoleBindingService? = null
+    private val expertRoleBindingService: ExpertRoleBindingService? = null,
+    private val coverageService: com.weibo.talentintroduction.campaign.service.MaterialCoverageService? = null
 ) {
     fun currentAccess(contactId: Long, username: String?): ExpertMailAccessLevel {
         require(contactId > 0)
@@ -141,7 +142,8 @@ class MailboxConversationService(
         staleFollowUpOnly: Boolean = false,
         meetingFilter: String = "ALL",
         sortBy: String = "DEFAULT",
-        boundRole: String? = null
+        boundRole: String? = null,
+        materialFilter: String? = null
     ): ConversationListResponse {
         val reader = MailReadOnlyPolicy.isReader(username)
         require(accessLevel in setOf("ALL", "READ", "FULL")) { "非法 accessLevel" }
@@ -185,6 +187,7 @@ class MailboxConversationService(
         }
         val pageIndex = page.coerceAtLeast(0)
         val pageSize = size.coerceIn(1, MAX_PAGE_SIZE)
+        val coverage = if (reader) null else materialFilter?.let { requireNotNull(coverageService).read(it) }
         val filter = ConversationFilter(
             accountCodes = activeCodes,
             accountCode = accountCode,
@@ -211,7 +214,8 @@ class MailboxConversationService(
             staleFollowUpCutoff = if (staleFollowUpOnly) LocalDateTime.now().minusDays(MailboxConversationRepository.STALE_FOLLOW_UP_DAYS) else null,
             meetingFilter = normalizedMeetingFilter,
             sortBy = normalizedSortBy,
-            boundRole = normalizedBoundRole
+            boundRole = normalizedBoundRole,
+            materialIds = coverage?.ids.orEmpty(), materialExclude = coverage?.exclude ?: true
         )
         val sessionUser = MailReadOnlyPolicy.workspaceOwnerOf(username)
         // Toolbar counts ignore mutually exclusive chips, including an empty chip result/page.
@@ -316,7 +320,8 @@ class MailboxConversationService(
                 boundRoleName = boundRolesByKey[ExpertIdNormalizer.normalize(row.orcidId)]?.roleDisplayName
             )
         }
-        return ConversationListResponse(items, total, pageIndex, pageSize, reviewPendingTotal, filterCounts)
+        return ConversationListResponse(items, total, pageIndex, pageSize, reviewPendingTotal, filterCounts,
+            materialCoverage = coverage?.page(items.map { it.contactId }).orEmpty())
     }
 
     // ------------------------------------------------------------------

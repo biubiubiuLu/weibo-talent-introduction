@@ -2190,6 +2190,7 @@
                         <div class="mc-list-tools">
                             <div class="mc-search-row">
                                 <input type="search" aria-label="搜索专家" placeholder="搜索专家姓名、邮箱">
+                                <button type="button" class="button small coverage-button" data-action="mc-coverage">材料 ▾</button>
                                 <button class="mc-icon mc-initial-new-btn" type="button" data-action="mc-open-initial-picker" title="新建首次发信" aria-label="新建首次发信">＋</button>
                                 <button class="mc-icon mc-pending-trigger" type="button" data-action="mc-more-filters" title="更多筛选，待审核草稿数量不可用" aria-label="更多筛选，待审核草稿数量不可用" aria-expanded="false" aria-controls="mcFilterPopover">⋯<span class="mc-pending-count" aria-hidden="true" hidden></span></button>
                                 <div class="mc-filter-popover" id="mcFilterPopover" role="dialog" aria-label="更多筛选" hidden>
@@ -2791,6 +2792,7 @@
             params.set("size", String(sizeOverride != null ? sizeOverride : PAGE_SIZE));
             const q = instance.searchText.trim();
             if (q) params.set("q", q);
+            if (instance.materialFilter && instance.materialFilter !== "ALL") params.set("materialFilter", instance.materialFilter);
             const chipValues = chipParams(chipOverride != null ? chipOverride : instance.chip);
             if (chipValues.providedOnly) params.set("providedOnly", "true");
             if (chipValues.awaitingReplyOnly) params.set("awaitingReplyOnly", "true");
@@ -2944,6 +2946,7 @@
                         <small>${escapeText(latestLine)}</small>
                         ${lastReplyListMarkup(item)}
                         <span class="mc-person-meta">
+                            ${typeof MaterialCoverage !== "undefined" ? MaterialCoverage.badge(instance.coverage?.[item.contactId]) : ""}
                             <span class="mc-person-counts">收 ${Number(item.receivedCount) || 0} · 发 ${Number(item.sentCount) || 0}</span>
                             ${staleTag}
                             ${tagLine}
@@ -3303,6 +3306,7 @@
             const unmatched = isUnmatchedChip();
             const summaryParams = conversationsParams(page);
             summaryParams.set("projection", "SUMMARY");
+            summaryParams.set("materialFilter", instance.materialFilter || "ALL");
             const url = unmatched
                 ? `/api/mail/unmatched-inbound?${unmatchedParams(page).toString()}`
                 : `/api/mail/mailbox/conversations?${summaryParams.toString()}`;
@@ -3319,6 +3323,7 @@
                 const previousItems = JSON.stringify(instance.list.items);
                 const previousTags = new Map(instance.list.items.map(item => [item.contactId, item.expertTags]));
                 if (!unmatched) {
+                    instance.coverage = data.materialCoverage || {};
                     if (data.filterCounts) instance.filterCounts = data.filterCounts;
                     renderExpertScope();
                 }
@@ -4271,6 +4276,8 @@
             }
             const toggle = host.querySelector ? host.querySelector('[data-action="mc-more-filters"]') : null;
             if (toggle) toggle.hidden = unmatched;
+            const coverageButton = host.querySelector?.('[data-action="mc-coverage"]');
+            if (coverageButton) coverageButton.hidden = unmatched || instance.chip === CHIP_DRAFTS;
             if (unmatched && instance.popoverOpen) closeFilterPopover({ restore: false, focusButton: false });
         }
 
@@ -11500,6 +11507,17 @@
                 });
                 return;
             }
+            if (action === "mc-coverage") {
+                MaterialCoverage.open(button, value => draftNavigation(() => {
+                    if (instance.disposed) return;
+                    instance.materialFilter = value;
+                    MaterialCoverage.set(button, value);
+                    freezeDefaultProbe();
+                    instance.list.page = 0;
+                    loadList();
+                }));
+                return;
+            }
             if (action === "mc-more-filters") {
                 setMoreChipsOpen(false, { focusButton: false });
                 if (instance.popoverOpen) {
@@ -12032,6 +12050,12 @@
             }
         }
 
+        function refreshMaterialCoverage() {
+            if (!instance.disposed && !delegated && !isUnmatchedChip() && instance.chip !== CHIP_DRAFTS) {
+                fetchList({ page: instance.list.page, reconcile: true });
+            }
+        }
+
         function onOutsideFilterClick(event) {
             if (instance.disposed) return;
             const target = event.target;
@@ -12496,6 +12520,7 @@
             const doc = docRoot();
             if (doc && typeof doc.removeEventListener === "function") {
                 doc.removeEventListener("click", onOutsideFilterClick);
+                doc.removeEventListener("material-coverage-change", refreshMaterialCoverage);
                 doc.removeEventListener("keydown", onDocumentKeyDown);
                 doc.removeEventListener("meeting-calendar-changed", onMeetingScheduleChanged);
                 doc.removeEventListener("mailbox-pending-badge-changed", onPendingBadgeChanged);
@@ -12565,6 +12590,7 @@
             const doc = docRoot();
             if (doc && typeof doc.addEventListener === "function") {
                 doc.addEventListener("click", onOutsideFilterClick);
+                doc.addEventListener("material-coverage-change", refreshMaterialCoverage);
                 doc.addEventListener("keydown", onDocumentKeyDown);
                 // fast-p 03（I-1/I-3）：排期写成功后由宿主广播，组件只刷新自己当前 owner
                 doc.addEventListener("meeting-calendar-changed", onMeetingScheduleChanged);
