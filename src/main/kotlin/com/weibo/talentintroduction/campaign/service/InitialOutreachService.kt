@@ -158,7 +158,11 @@ class InitialOutreachService(
                 }
             }
             val delivered = try {
-                mailDeliveryService.send(account, mail)
+                mailDeliveryService.send(account, mail.copy(expertContactId = contact.id))
+            } catch (_: ExpertContactArchivedException) {
+                guardTicket?.let { guard?.markSafeRetry(it) }
+                skipped += 1
+                return@forEachIndexed
             } catch (e: Exception) {
                 // SMTP 结果不明：不可重发。
                 guardTicket?.let { guard?.markUnknown(it) }

@@ -1,5 +1,6 @@
 package com.weibo.talentintroduction.expert.service
 
+import com.weibo.talentintroduction.campaign.service.ExpertContactArchiveGuard
 import com.weibo.talentintroduction.expert.domain.DiscoveryIdentity
 import com.fasterxml.jackson.databind.JsonNode
 import com.weibo.talentintroduction.config.ElasticsearchProperties
@@ -34,8 +35,24 @@ import javax.annotation.PreDestroy
 class ExpertSearchService(
     private val restTemplate: RestTemplate,
     private val properties: ElasticsearchProperties,
-    private val expertIndexService: ExpertIndexService
+    private val expertIndexService: ExpertIndexService,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) {
+    private fun activeSearch(body: Map<String, Any>): Map<String, Any> {
+        val query = body["query"] ?: return body
+        val keys = archiveGuard?.archivedKeys().orEmpty()
+        if (keys.isEmpty()) return body
+        val exclusions = keys.chunked(1000).flatMap { chunk ->
+            listOf(mapOf("ids" to mapOf("values" to chunk)), mapOf("terms" to mapOf("orcidId" to chunk)))
+        }
+        return body + ("query" to mapOf("bool" to mapOf("must" to listOf(query), "must_not" to exclusions)))
+    }
+
+    private fun visibleProfiles(profiles: List<ExpertProfile>): List<ExpertProfile> {
+        val archivedKeys = archiveGuard?.archivedKeys().orEmpty()
+        return profiles.filterNot { it.orcidId in archivedKeys || it.esDocId in archivedKeys }
+    }
+
     private val log = LoggerFactory.getLogger(ExpertSearchService::class.java)
     private val activeCandidateCursors = ConcurrentHashMap.newKeySet<ExpertSearchCursor>()
     private val candidateCursorLifecycle = Any()
@@ -381,7 +398,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return ExpertSearchResult(emptyList(), 0L)
 
@@ -414,7 +431,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return ExpertSearchResult(emptyList(), 0L)
 
@@ -452,7 +469,7 @@ class ExpertSearchService(
             var response = restTemplate.exchange(
                 initialUrl,
                 HttpMethod.POST,
-                HttpEntity(requestBody, headers()),
+                HttpEntity(activeSearch(requestBody), headers()),
                 JsonNode::class.java
             ).body ?: return
 
@@ -698,7 +715,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/$index/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return emptyList()
 
@@ -733,7 +750,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return emptyList()
 
@@ -774,7 +791,7 @@ class ExpertSearchService(
             levels, pageSize, expertIndexService::indexName, { frozenBodies.getValue(it) },
             { path, method, body ->
                 candidateCursorClient.exchange(
-                    "${properties.baseUrl}$path", method, HttpEntity(body, headers()), JsonNode::class.java
+                    "${properties.baseUrl}$path", method, HttpEntity(body?.let(::activeSearch), headers()), JsonNode::class.java
                 ).body ?: throw ExpertSearchUnavailableException("Missing candidate cursor response")
             },
             ::toExpertProfile, candidateCursorScheduler, activeCandidateCursors::remove
@@ -833,7 +850,7 @@ class ExpertSearchService(
         return restTemplate.exchange(
             "${properties.baseUrl}/$index/_count",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body
     }
@@ -863,7 +880,7 @@ class ExpertSearchService(
             var response = restTemplate.exchange(
                 initialUrl,
                 HttpMethod.POST,
-                HttpEntity(requestBody, headers()),
+                HttpEntity(activeSearch(requestBody), headers()),
                 JsonNode::class.java
             ).body ?: return
 
@@ -932,7 +949,7 @@ class ExpertSearchService(
             val response = restTemplate.exchange(
                 "${properties.baseUrl}/$index/_search",
                 HttpMethod.POST,
-                HttpEntity(requestBody, headers()),
+                HttpEntity(activeSearch(requestBody), headers()),
                 JsonNode::class.java
             ).body ?: break
 
@@ -959,7 +976,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return null
 
@@ -967,7 +984,7 @@ class ExpertSearchService(
         if (!hits.isArray || hits.isEmpty) {
             return null
         }
-        return toExpertProfile(hits[0])
+        return visibleProfiles(listOf(toExpertProfile(hits[0]))).firstOrNull()
     }
 
     /**
@@ -986,7 +1003,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/_mget",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body
         requireCompleteResponse(response)
@@ -1020,7 +1037,7 @@ class ExpertSearchService(
         if (seen != expectedIds) {
             throw ExpertSearchUnavailableException("ES _mget 响应缺少请求中的条目，批量读取不可用")
         }
-        return profiles
+        return visibleProfiles(profiles)
     }
 
     /**
@@ -1040,13 +1057,13 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/_mget",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return emptyList()
 
-        return response.path("docs")
+        return visibleProfiles(response.path("docs")
             .filter { it.path("found").asBoolean(false) }
-            .map { toExpertProfile(it) }
+            .map { toExpertProfile(it) })
     }
 
     fun countByFieldPresence(
@@ -1080,7 +1097,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return null
 
@@ -1176,7 +1193,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return emptyList()
 
@@ -1221,7 +1238,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return emptyRegionCounts()
 
@@ -1329,7 +1346,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return emptyList()
 
@@ -1379,7 +1396,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body ?: return ExpertSearchResult(emptyList(), 0L)
 
@@ -1465,7 +1482,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body
         // R-10/V-13：超时/失败分片/缺 body/缺 hits 结构都不是「完整结果」，绝不返回空页冒充精确结果。
@@ -1504,7 +1521,7 @@ class ExpertSearchService(
             val initial = restTemplate.exchange(
                 "${properties.baseUrl}/$index/_search?scroll=5m",
                 HttpMethod.POST,
-                HttpEntity(requestBody, headers()),
+                HttpEntity(activeSearch(requestBody), headers()),
                 JsonNode::class.java
             ).body
             // R-10：先记住 scroll_id，任何完整性失败都要在 finally 里关闭游标。
@@ -1576,7 +1593,7 @@ class ExpertSearchService(
         val response = restTemplate.exchange(
             "${properties.baseUrl}/${expertIndexService.indexName(level)}/_search",
             HttpMethod.POST,
-            HttpEntity(requestBody, headers()),
+            HttpEntity(activeSearch(requestBody), headers()),
             JsonNode::class.java
         ).body
         // R-10：聚合桶同样只在完整响应上发布；超时/失败分片/缺 body 全部明确失败。

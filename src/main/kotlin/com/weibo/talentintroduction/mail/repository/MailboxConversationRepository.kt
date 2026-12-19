@@ -277,7 +277,7 @@ class MailboxConversationRepository(
             SELECT COUNT(DISTINCT u.expert_contact_id)
               FROM (${uiMessageUnionSql(includeBody = false)}) u
               JOIN expert_contact ec ON ec.id = u.expert_contact_id
-             WHERE EXISTS (
+             WHERE ec.archived_at IS NULL AND EXISTS (
                  SELECT 1 FROM expert_mail_read_access access_grant
                   WHERE access_grant.expert_contact_id = ec.id
                     AND access_grant.username = 'user1' AND access_grant.access_level = 'FULL')
@@ -959,6 +959,7 @@ class MailboxConversationRepository(
 
     private fun expertPredicates(username: String, filter: ConversationFilter, eligibility: MembershipEligibility): String {
         val clauses = mutableListOf<String>()
+        clauses += "ec.archived_at IS NULL"
         if (filter.accessLevel != "ALL") {
             clauses += "EXISTS (SELECT 1 FROM expert_mail_read_access a WHERE a.expert_contact_id=ec.id AND a.username='user1' AND a.access_level=:accessLevel)"
         }
@@ -985,7 +986,7 @@ class MailboxConversationRepository(
              OR ec.expert_email LIKE CONCAT('%', :q, '%')
              OR EXISTS (
                  SELECT 1 FROM expert_email_alias eea_q
-                  WHERE eea_q.expert_contact_id = ec.id
+                  WHERE eea_q.expert_contact_id = ec.id AND eea_q.released_at IS NULL
                     AND eea_q.email LIKE CONCAT('%', :q, '%')))
         """.trimIndent()
         if (filter.meetingFilter == "HAS_MEETING") {

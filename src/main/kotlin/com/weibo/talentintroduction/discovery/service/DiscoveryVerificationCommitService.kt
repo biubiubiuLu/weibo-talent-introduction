@@ -231,8 +231,8 @@ class DiscoveryVerificationCommitService(
         // RAW's primary orcidId is the ES document key, not the bound external identity.
         val orcid = profile.externalIds?.let { runCatching { mapper.readTree(it) }.getOrNull() }
             ?.path("orcid")?.takeIf { it.isTextual }?.asText()?.let(::normalizeOrcid)
-        return jdbc.queryForObject("""SELECT (EXISTS(SELECT 1 FROM expert_contact WHERE LOWER(TRIM(expert_email))=? OR orcid_id=?)
-            OR EXISTS(SELECT 1 FROM expert_email_alias WHERE normalized_email=?))""", Boolean::class.java,
+        return jdbc.queryForObject("""SELECT (EXISTS(SELECT 1 FROM expert_contact WHERE active_primary_email=? OR orcid_id=?)
+            OR EXISTS(SELECT 1 FROM expert_email_alias WHERE active_normalized_email=?))""", Boolean::class.java,
             email, orcid, email) == true
     }
 

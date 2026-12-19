@@ -1,5 +1,6 @@
 package com.weibo.talentintroduction.discovery.service
 
+import com.weibo.talentintroduction.campaign.service.ExpertContactArchiveGuard
 import com.weibo.talentintroduction.discovery.domain.PaperReprocessFailure
 
 import com.weibo.talentintroduction.expert.domain.DiscoveryIdentity
@@ -145,7 +146,8 @@ class ExpertDiscoveryService(
     private val personRegistrationService: DiscoveryPersonRegistrationService? = null,
     private val verificationRegistration: DiscoveryVerificationRegistrationService? = null,
     private val sampleCapture: DiscoverySampleCapture? = null,
-    private val archiveCapture: DiscoveryPaperArchiveCapture? = null
+    private val archiveCapture: DiscoveryPaperArchiveCapture? = null,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) {
     private val log = LoggerFactory.getLogger(ExpertDiscoveryService::class.java)
     private val dateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
@@ -1666,6 +1668,11 @@ class ExpertDiscoveryService(
 
                     val profile = buildOrcidProfile(record, authorEmail, emailResult.level)
                     val esDocId = ExpertIdGenerator.generate(null, DiscoveryIdentity.normalizedEmail(authorEmail.email))
+                    if (archiveGuard?.isIdentityArchived(esDocId) == true) {
+                        sourceStats.filterReasons.merge("EXPERT_ARCHIVED", 1, Int::plus)
+                        sourceStats.filtered++
+                        continue
+                    }
                     val registration = try {
                         verificationRegistration?.reserve(verification, esDocId, profile, orcid.sourceName, record.orcidId)
                             ?: DiscoveryRegistration()
@@ -2116,6 +2123,11 @@ class ExpertDiscoveryService(
             }
 
             val identity = identityFactory.create(authorEmail, emailResult.level)
+            if (archiveGuard?.isIdentityArchived(identity.esDocId, identity.profile.orcidId) == true) {
+                sourceStats.filterReasons.merge("EXPERT_ARCHIVED", 1, Int::plus)
+                sourceStats.filtered++
+                continue
+            }
             val registration = try {
                 verificationRegistration?.requirePaperPermission(verification)
                 ownedRegistration ?: verificationRegistration?.reserve(verification, identity.esDocId, identity.profile, sourceName, sourceItemKey,
@@ -4019,6 +4031,7 @@ class ExpertDiscoveryService(
     }
 
     private fun promoteRawToCandidateWithEmail(profile: ExpertProfile): Boolean {
+        if (archiveGuard?.isIdentityArchived(profile.esDocId.orEmpty(), profile.orcidId) == true) return false
         val candidateIndex = expertIndexService.indexName(ExpertIndexLevel.CANDIDATE)
         try {
             restTemplate.exchange(
@@ -4060,16 +4073,7 @@ class ExpertDiscoveryService(
             val existingTags = (get("tags") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
             put("tags", (existingTags + "auto_promoted").distinct())
         }
-        val putUrl = "${esProperties.baseUrl}/$candidateIndex/_doc/${profile.orcidId}" +
-            if (DiscoveryIdentity.isDiscovery(profile)) "?op_type=create" else ""
-        return try {
-            restTemplate.exchange(putUrl, HttpMethod.PUT, HttpEntity(candidateDoc, esHeaders()),
-                com.fasterxml.jackson.databind.JsonNode::class.java)
-            true
-        } catch (e: Exception) {
-            log.warn("Failed to promote raw expert {} with email to CANDIDATE: {}", profile.orcidId, e.message)
-            false
-        }
+        return expertIndexWriterService.writeCandidateDocument(profile.orcidId, candidateDoc)
     }
 
     private fun backfillRawEmailsAndPromote(limit: Int = 100) {

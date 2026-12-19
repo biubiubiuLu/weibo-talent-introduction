@@ -87,7 +87,7 @@ class ExpertInboundNotificationService(
                 val contactId = source.expertContactId ?: return@inReceiptSavepoint
                 if (source.id == null || source.mailboxOwnerCode != ownerCode || source.folder != folder || source.uidValidity != uidValidity || source.imapUid != uid) return@inReceiptSavepoint
                 val contact = contactRepository.findById(contactId).orElse(null) ?: return@inReceiptSavepoint
-                if (!repository.settings().enabled) return@inReceiptSavepoint
+                if (contact.archivedAt != null || !repository.settings().enabled) return@inReceiptSavepoint
                 val counts = repository.conversationCounts(contactId)
                 val tags = lookupExpertTags(contact)
                 repository.enqueue(source) { id -> message(id, source, contact.expertName, counts, tags) }

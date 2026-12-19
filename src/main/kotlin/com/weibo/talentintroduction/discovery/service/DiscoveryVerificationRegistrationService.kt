@@ -223,8 +223,8 @@ class DiscoveryVerificationRegistrationService(
             val layers = ExpertIndexLevel.values().associateWith { writer.readDiscoveryDocument(it, docId) }
             val admission = admissions.findAdmission(docId)
             val email = DiscoveryIdentity.normalizedEmail(profile.email)
-            val contacted = jdbc.queryForObject("""SELECT (EXISTS(SELECT 1 FROM expert_contact WHERE LOWER(TRIM(expert_email))=? OR orcid_id=?)
-                OR EXISTS(SELECT 1 FROM expert_email_alias WHERE normalized_email=?))""", Boolean::class.java,
+            val contacted = jdbc.queryForObject("""SELECT (EXISTS(SELECT 1 FROM expert_contact WHERE active_primary_email=? OR orcid_id=?)
+                OR EXISTS(SELECT 1 FROM expert_email_alias WHERE active_normalized_email=?))""", Boolean::class.java,
                 email, profile.orcidId.takeIf { it.isNotBlank() }, email) == true
             if (profile.dataSource.orEmpty().contains("SBIR", true) || profile.emailSource.orEmpty().contains("SBIR", true) ||
                 contacted || layers.values.any { it != null } ||

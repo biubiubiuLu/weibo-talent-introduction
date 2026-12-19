@@ -218,7 +218,7 @@ class MailReviewDraftIT {
     }
 
     @Test
-    fun `fresh migration and V168 upgrade preserve old rows and independent administrator draft`() {
+    fun `fresh migration and V168 to V169 upgrade preserve old rows and independent administrator draft`() {
         fun flyway(target: String? = null): Flyway {
             val config = Flyway.configure().dataSource(mysql.jdbcUrl, mysql.username, mysql.password)
                 .locations("classpath:db/migration").placeholderReplacement(false).cleanDisabled(false)
@@ -237,11 +237,15 @@ class MailReviewDraftIT {
             VALUES('admin',71,'OUTBOUND',0,'old-account',9,'ACTIVE','Old subject','<p>Old body</p>','Old body',NOW(3),NOW(3))""")
         val before = jdbc.queryForMap("SELECT * FROM mailbox_reply_draft")
         val contacts = jdbc.queryForList("SELECT * FROM expert_contact")
-        flyway().migrate()
-        assertEquals(before, jdbc.queryForMap("SELECT * FROM mailbox_reply_draft"))
-        assertEquals(contacts, jdbc.queryForList("SELECT * FROM expert_contact"))
-        assertEquals(0, count("mailbox_review_draft").toInt())
-        assertEquals(0, count("mailbox_review_draft_event").toInt())
+        try {
+            assertEquals("169", flyway("169").migrate().targetSchemaVersion)
+            assertEquals(before, jdbc.queryForMap("SELECT * FROM mailbox_reply_draft"))
+            assertEquals(contacts, jdbc.queryForList("SELECT * FROM expert_contact"))
+            assertEquals(0, count("mailbox_review_draft").toInt())
+            assertEquals(0, count("mailbox_review_draft_event").toInt())
+        } finally {
+            flyway().migrate()
+        }
     }
 
     @Test

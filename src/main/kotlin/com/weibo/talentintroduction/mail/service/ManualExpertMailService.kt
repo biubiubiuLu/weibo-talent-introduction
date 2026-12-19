@@ -101,6 +101,7 @@ class ManualExpertMailService(
     ): ManualMailSendResult {
         val contact = expertContactRepository.findById(contactId)
             .orElseThrow { error("Expert contact not found: $contactId") }
+        check(contact.archivedAt == null) { "专家已归档" }
         require(contact.expertEmail.isNotBlank()) { "Expert email is required" }
 
         val account = resolveAccount(contact, command.senderAccountCode)
@@ -115,7 +116,7 @@ class ManualExpertMailService(
         // 非 INTRODUCTION / 非 discovered / 无法解析画像时保持原路径逐字不变。
         val guardTicket = reserveAndClaimIntroductionGuard(contact, composed.mailType)
 
-        val delivered = mailDeliveryService.send(account, composed.mail)
+        val delivered = mailDeliveryService.send(account, composed.mail.copy(expertContactId = contact.id))
         if (guardTicket != null) {
             if (delivered.status == "SENT") {
                 outreachGuardService?.markSent(guardTicket, delivered.messageId, null)

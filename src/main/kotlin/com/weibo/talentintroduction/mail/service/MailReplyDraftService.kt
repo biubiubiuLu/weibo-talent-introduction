@@ -1,5 +1,6 @@
 package com.weibo.talentintroduction.mail.service
 
+import com.weibo.talentintroduction.campaign.service.ExpertContactArchiveGuard
 import com.weibo.talentintroduction.auth.config.MailReadOnlyPolicy
 import com.weibo.talentintroduction.campaign.repository.ExpertContactRepository
 import com.weibo.talentintroduction.campaign.domain.MailSendAttemptStatus
@@ -32,7 +33,8 @@ class MailReplyDraftService(
     private val inbound: InboundMailProcessingRepository,
     private val accounts: MailSenderAccountRepository,
     private val attachments: OutboundAttachmentService,
-    private val permissionGuard: ExpertMailPermissionGuard
+    private val permissionGuard: ExpertMailPermissionGuard,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) {
     private val mailContent = MailContentService()
     /** 超管与受限管理员共享同一个草稿命名空间（username='admin'），由 updated_by_username 记录真实编辑人；user1 独立隔离。 */
@@ -55,6 +57,7 @@ class MailReplyDraftService(
     fun save(owner: String, target: MailReplyDraftTarget, request: MailReplyDraftSaveRequest): MailReplyDraftDetail {
         identity(owner); targetShape(target)
         authorizeTarget(owner, target)
+        archiveGuard?.requireActive(target.contactId)
         val ownerKey = storageOwner(owner)
         if (request.expectedVersion < 0) invalid("非法 expectedVersion")
         repository.lockTargetRow(ownerKey, target)

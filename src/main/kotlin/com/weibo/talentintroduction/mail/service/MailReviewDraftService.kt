@@ -1,5 +1,6 @@
 package com.weibo.talentintroduction.mail.service
 
+import com.weibo.talentintroduction.campaign.service.ExpertContactArchiveGuard
 import com.weibo.talentintroduction.auth.config.MailReadOnlyPolicy
 import com.weibo.talentintroduction.mail.repository.MailReviewDraftRepository
 import com.weibo.talentintroduction.mail.repository.MailboxConversationRepository
@@ -23,12 +24,14 @@ class MailReviewDraftService(
     private val senderAccounts: MailSenderAccountRepository,
     private val content: MailContentService,
     private val placeholders: MailPlaceholderService,
-    private val translation: MailTranslationService
+    private val translation: MailTranslationService,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) {
     @Transactional
     fun create(actor: String?, contactId: Long, clientRequestId: String, subject: String, html: String): Any {
         val username = requireReader(actor)
         grant(username, contactId, true)
+        archiveGuard?.requireActive(contactId)
         val requestId = try { UUID.fromString(clientRequestId).toString() } catch (e: IllegalArgumentException) { invalid() }
         if (requestId != clientRequestId) invalid()
         val canonical = canonical("", html)
@@ -336,6 +339,7 @@ class MailReviewDraftService(
     }
 
     private fun writable(username: String, id: Long, expectedVersion: Long): MailReviewDraftRow {
+        archiveGuard?.let { guard -> guard.requireActive(access(username, id, false).contactId) }
         val row = access(username, id, true)
         if (row.deletedAt != null) conflictState()
         version(row, expectedVersion)

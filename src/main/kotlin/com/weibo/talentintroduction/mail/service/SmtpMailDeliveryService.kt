@@ -1,5 +1,6 @@
 package com.weibo.talentintroduction.mail.service
 
+import com.weibo.talentintroduction.campaign.service.ExpertContactArchiveGuard
 import com.weibo.talentintroduction.mail.domain.MailSenderAccount
 import org.slf4j.LoggerFactory
 import org.springframework.mail.MailException
@@ -14,9 +15,12 @@ class SmtpMailDeliveryService(
     private val unsubscribeTokenService: UnsubscribeTokenService,
     private val mailContentService: MailContentService,
     private val emailSuppressionService: EmailSuppressionService,
-    private val mailOpenTrackingService: MailOpenTrackingService
+    private val mailOpenTrackingService: MailOpenTrackingService,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) : MailDeliveryService {
+    @org.springframework.transaction.annotation.Transactional(noRollbackFor = [Exception::class])
     override fun send(account: MailSenderAccount, mail: ComposedMail): DeliveredMail {
+        mail.expertContactId?.let { archiveGuard?.requireActive(it) }
         // I-1: 兜底 fail-closed 拦截。必须位于接触任何 SMTP 资源（getSender）之前；
         // 命中且未显式 override 时抛异常，绝不返回 DeliveredMail（I-2）。
         if (!mail.allowSuppressedRecipient && emailSuppressionService.isSuppressed(mail.to)) {

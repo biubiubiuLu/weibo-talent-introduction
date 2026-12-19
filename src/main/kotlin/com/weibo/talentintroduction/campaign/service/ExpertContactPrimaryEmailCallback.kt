@@ -12,9 +12,17 @@ import org.springframework.stereotype.Component
 @Component
 class ExpertContactPrimaryEmailCallback(private val jdbc: JdbcTemplate) : BeforeConvertCallback<ExpertContact> {
     override fun onBeforeConvert(contact: ExpertContact): ExpertContact {
-        val id = contact.id ?: return contact
-        val email = jdbc.query("SELECT expert_email FROM expert_contact WHERE id=? FOR UPDATE",
-            { rs, _ -> rs.getString(1) }, id).firstOrNull() ?: return contact
+        val id = contact.id ?: run {
+            val archived = jdbc.queryForList("SELECT id FROM expert_contact WHERE orcid_id=? AND archived_at IS NOT NULL FOR UPDATE",
+                Long::class.java, contact.orcidId)
+            if (archived.isNotEmpty()) throw ExpertContactArchivedException()
+            return contact
+        }
+        val email = jdbc.query("SELECT expert_email, archived_at FROM expert_contact WHERE id=? FOR UPDATE",
+            { rs, _ ->
+                if (rs.getTimestamp(2) != null) throw ExpertContactArchivedException()
+                rs.getString(1)
+            }, id).firstOrNull() ?: return contact
         return if (email == contact.expertEmail) contact else contact.copy(expertEmail = email)
     }
 }

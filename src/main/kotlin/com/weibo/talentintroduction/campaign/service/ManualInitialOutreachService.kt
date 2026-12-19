@@ -1804,7 +1804,7 @@ class ManualInitialOutreachService(
 
                     // 5. Send via SMTP
                     smtpAttempted = true
-                    val delivered = mailDeliveryService.send(account, mail)
+                    val delivered = mailDeliveryService.send(account, mail.copy(expertContactId = contact.id))
                     if (delivered.status == "SENT") {
                         accountRateLimiter.recordSuccess(account.accountCode, provider, config.perMailIntervalMs)
                         // 6. Record success atomically (state transition + mail_record + counter + attempt + ES) — I-7
@@ -1916,6 +1916,13 @@ class ManualInitialOutreachService(
                         } else {
                             guard!!.markUnknown(guardTicket)
                         }
+                    }
+                } catch (_: ExpertContactArchivedException) {
+                    smtpAttempted = false
+                    accumulator.recordSkipped("EXPERT_ARCHIVED", "专家已归档")
+                    roundRejected++
+                    verified?.let {
+                        recordVerificationSendQuietly(it.rowId, BatchEmailVerificationSendStatus.NOT_SENT, BatchOutcomeReasonCodes.SEND_EXCEPTION)
                     }
                 } catch (e: com.weibo.talentintroduction.expert.service.ExpertSearchUnavailableException) {
                     throw e

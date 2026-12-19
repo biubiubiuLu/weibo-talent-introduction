@@ -4421,6 +4421,16 @@ tr td {
     }
 }
 
+@media (min-width: 769px) and (max-width: 1024px) {
+    #view-contacts .contacts-layout {
+        grid-auto-rows: max-content;
+    }
+
+    #view-contacts .contacts-layout.is-detail-hidden > .contact-detail-panel {
+        display: none;
+    }
+}
+
 /* Responsive constraints added for Expert Detail and Scheduler */
 @media (max-width: 768px) {
     .contact-head-status-row,

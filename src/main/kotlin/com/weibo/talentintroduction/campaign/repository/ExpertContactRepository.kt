@@ -15,34 +15,44 @@ import java.sql.Types
 interface ExpertContactRepository : CrudRepository<ExpertContact, Long>, ExpertContactRetryCursor {
     fun existsByCampaignIdAndOrcidId(campaignId: Long, orcidId: String): Boolean
     fun existsByOrcidId(orcidId: String): Boolean
+    @Query("SELECT * FROM expert_contact WHERE archived_at IS NULL AND current_status = :currentStatus")
     fun findAllByCurrentStatus(currentStatus: String): List<ExpertContact>
     fun findByCampaignIdAndOrcidId(campaignId: Long, orcidId: String): ExpertContact?
 
+    @Query("SELECT * FROM expert_contact WHERE active_primary_email = LOWER(TRIM(:expertEmail)) ORDER BY updated_at DESC, id DESC LIMIT 1")
     fun findFirstByExpertEmailOrderByUpdatedAtDesc(expertEmail: String): ExpertContact?
 
+    @Query("SELECT * FROM expert_contact WHERE archived_at IS NULL AND orcid_id = :orcidId ORDER BY updated_at DESC, id DESC LIMIT 1")
     fun findFirstByOrcidIdOrderByUpdatedAtDesc(orcidId: String): ExpertContact?
 
+    @Query("SELECT * FROM expert_contact WHERE archived_at IS NULL AND orcid_id IN (:orcidIds)")
     fun findByOrcidIdIn(orcidIds: List<String>): List<ExpertContact>
 
+    @Query("SELECT * FROM expert_contact WHERE archived_at IS NULL ORDER BY updated_at DESC")
     fun findAllByOrderByUpdatedAtDesc(): List<ExpertContact>
 
+    @Query("SELECT * FROM expert_contact WHERE archived_at IS NULL AND current_status = :currentStatus ORDER BY updated_at DESC")
     fun findAllByCurrentStatusOrderByUpdatedAtDesc(currentStatus: String): List<ExpertContact>
 
+    @Query("SELECT * FROM expert_contact WHERE archived_at IS NULL AND campaign_id = :campaignId ORDER BY updated_at DESC")
     fun findAllByCampaignIdOrderByUpdatedAtDesc(campaignId: Long): List<ExpertContact>
 
+    @Query("SELECT * FROM expert_contact WHERE archived_at IS NULL AND campaign_id = :campaignId AND current_status = :currentStatus ORDER BY updated_at DESC")
     fun findAllByCampaignIdAndCurrentStatusOrderByUpdatedAtDesc(
         campaignId: Long,
         currentStatus: String
     ): List<ExpertContact>
 
-    @Query("SELECT MAX(id) FROM expert_contact WHERE campaign_id = :campaignId")
+    @Query("SELECT MAX(id) FROM expert_contact WHERE archived_at IS NULL AND campaign_id = :campaignId")
     fun findNewRetryUpperId(campaignId: Long): Long?
 
+    @Query("""SELECT * FROM expert_contact WHERE archived_at IS NULL AND (LOCATE(LOWER(:expertName), LOWER(expert_name)) > 0 OR LOCATE(LOWER(:expertEmail), LOWER(expert_email)) > 0) ORDER BY updated_at DESC""")
     fun findAllByExpertNameContainingIgnoreCaseOrExpertEmailContainingIgnoreCaseOrderByUpdatedAtDesc(
         expertName: String,
         expertEmail: String
     ): List<ExpertContact>
 
+    @Query("""SELECT * FROM expert_contact WHERE archived_at IS NULL AND (LOCATE(LOWER(:orcidId), LOWER(orcid_id)) > 0 OR LOCATE(LOWER(:expertName), LOWER(expert_name)) > 0 OR LOCATE(LOWER(:expertEmail), LOWER(expert_email)) > 0) ORDER BY updated_at DESC""")
     fun findAllByOrcidIdContainingIgnoreCaseOrExpertNameContainingIgnoreCaseOrExpertEmailContainingIgnoreCaseOrderByUpdatedAtDesc(
         orcidId: String,
         expertName: String,
@@ -51,7 +61,8 @@ interface ExpertContactRepository : CrudRepository<ExpertContact, Long>, ExpertC
 
     @Query("""
         SELECT * FROM expert_contact
-        WHERE (:campaignId IS NULL OR campaign_id = :campaignId)
+        WHERE archived_at IS NULL
+          AND (:campaignId IS NULL OR campaign_id = :campaignId)
           AND (:status IS NULL OR current_status = :status)
           AND (:operatorStatus IS NULL OR operator_status = :operatorStatus)
           AND (:needsAttention IS NULL OR needs_manual_attention = :needsAttention)
@@ -101,7 +112,7 @@ interface ExpertContactRepository : CrudRepository<ExpertContact, Long>, ExpertC
         UPDATE expert_contact
            SET bound_sender_account_code = :toAccountCode,
                sender_account_bound_at = :migratedAt
-         WHERE bound_sender_account_code = :fromAccountCode
+         WHERE archived_at IS NULL AND bound_sender_account_code = :fromAccountCode
     """)
     fun migrateBindingByAccount(
         fromAccountCode: String,
@@ -130,12 +141,13 @@ interface ExpertContactRepository : CrudRepository<ExpertContact, Long>, ExpertC
     """)
     fun updateIndexLevelById(id: Long, currentIndexLevel: String, applicationIndexed: Boolean): Int
 
+    @Query("SELECT * FROM expert_contact WHERE archived_at IS NULL AND bound_sender_account_code = :boundSenderAccountCode")
     fun findAllByBoundSenderAccountCode(boundSenderAccountCode: String): List<ExpertContact>
 
     @Query("""
         SELECT bound_sender_account_code AS account_code, COUNT(*) AS bound_count
           FROM expert_contact
-         WHERE bound_sender_account_code IS NOT NULL
+         WHERE archived_at IS NULL AND bound_sender_account_code IS NOT NULL
            AND bound_sender_account_code <> ''
            AND bound_sender_account_code <> 'SIMULATOR_NOOP'
          GROUP BY bound_sender_account_code
@@ -147,7 +159,7 @@ interface ExpertContactRepository : CrudRepository<ExpertContact, Long>, ExpertC
                COALESCE(LOWER(TRIM(country)), '') AS distribution_key,
                COUNT(*) AS bound_count
           FROM expert_contact
-         WHERE bound_sender_account_code IS NOT NULL
+         WHERE archived_at IS NULL AND bound_sender_account_code IS NOT NULL
            AND bound_sender_account_code <> ''
            AND bound_sender_account_code <> 'SIMULATOR_NOOP'
          GROUP BY bound_sender_account_code, COALESCE(LOWER(TRIM(country)), '')
@@ -199,7 +211,7 @@ class ExpertContactRetryCursorImpl(
             .addValue("limit", limit)
         return jdbc.query("""
             SELECT * FROM expert_contact
-             WHERE campaign_id = :campaignId AND current_status = 'NEW' AND id <= :upperId
+             WHERE archived_at IS NULL AND campaign_id = :campaignId AND current_status = 'NEW' AND id <= :upperId
                AND (:afterUpdatedAt IS NULL OR updated_at < :afterUpdatedAt
                     OR (updated_at = :afterUpdatedAt AND id < :afterId))
              ORDER BY updated_at DESC, id DESC

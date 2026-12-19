@@ -72,6 +72,16 @@ class RestTemplateConfig {
     }
 
     @Bean
+    @Qualifier("expertArchiveRestTemplate")
+    fun expertArchiveRestTemplate(properties: ElasticsearchProperties): RestTemplate {
+        val host = URI.create(properties.baseUrl).host?.lowercase(Locale.ROOT)
+        return RestTemplate(DirectHostAwareRequestFactory(host).apply {
+            setConnectTimeout(3_000)
+            setReadTimeout(10_000)
+        })
+    }
+
+    @Bean
     @Qualifier("europePmcRestTemplate")
     fun europePmcRestTemplate(
         europePmcProperties: EuropePmcProperties,

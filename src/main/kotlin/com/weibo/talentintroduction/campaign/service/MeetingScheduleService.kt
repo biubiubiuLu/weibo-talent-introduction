@@ -94,6 +94,7 @@ class MeetingScheduleService(
 
         val contact = expertContactRepository.findById(contactId)
             .orElseThrow { error("Expert contact not found: $contactId") }
+        check(contact.archivedAt == null) { "专家已归档" }
         val schedule = findOwnedSchedule(contactId, scheduleId)
         require(schedule.meetingStatus == "PENDING") {
             "Only pending meeting schedules can be confirmed"
@@ -140,7 +141,7 @@ class MeetingScheduleService(
             messageId = OutboundMessageIdFactory.newId("meeting-confirmation", contact.orcidId, account.senderEmail),
             isReply = schedule.sourceMailRecordId != null
         )
-        val delivered = mailDeliveryService.send(account, composed)
+        val delivered = mailDeliveryService.send(account, composed.copy(expertContactId = contact.id))
         val now = LocalDateTime.now()
 
         mailRecordRepository.save(

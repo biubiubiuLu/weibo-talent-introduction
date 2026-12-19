@@ -185,5 +185,6 @@ data class ComposedMail(
     /** Business reply context, independent of subject and SMTP thread headers. */
     val isReply: Boolean = false,
     /** 可选抄送邮箱列表（默认空，旧调用逐字不变）。 */
-    val cc: List<String> = emptyList()
+    val cc: List<String> = emptyList(),
+    val expertContactId: Long? = null
 )

@@ -436,14 +436,14 @@ class DiscoveryPersonOutreachGuardService(
         if (emails.isNotEmpty()) {
             val placeholders = emails.joinToString(", ") { "?" }
             jdbcTemplate.query(
-                "SELECT orcid_id FROM expert_contact WHERE expert_email IN ($placeholders)",
+                "SELECT orcid_id FROM expert_contact WHERE active_primary_email IN ($placeholders)",
                 { rs: ResultSet, _: Int -> rs.getString("orcid_id") }, *emails.toTypedArray()
             ).forEach { if (!it.isNullOrBlank()) keys += it }
             jdbcTemplate.query(
                 """
                 SELECT ec.orcid_id FROM expert_email_alias a
                   JOIN expert_contact ec ON ec.id = a.expert_contact_id
-                 WHERE a.normalized_email IN ($placeholders)
+                 WHERE a.active_normalized_email IN ($placeholders)
                 """.trimIndent(),
                 { rs: ResultSet, _: Int -> rs.getString("orcid_id") }, *emails.toTypedArray()
             ).forEach { if (!it.isNullOrBlank()) keys += it }
@@ -468,7 +468,7 @@ class DiscoveryPersonOutreachGuardService(
         if (ids.isNotEmpty()) {
             val placeholders = ids.joinToString(", ") { "?" }
             val historical = jdbcTemplate.query(
-                "SELECT expert_email FROM expert_contact WHERE orcid_id IN ($placeholders) ORDER BY updated_at DESC",
+                "SELECT expert_email FROM expert_contact WHERE archived_at IS NULL AND orcid_id IN ($placeholders) ORDER BY updated_at DESC",
                 { rs: ResultSet, _: Int -> rs.getString("expert_email") },
                 *ids.toTypedArray()
             ).firstOrNull()?.takeIf { it.isNotBlank() }
@@ -637,7 +637,7 @@ class DiscoveryPersonOutreachGuardService(
         )
         if (byDoc > 0) return true
         val byEmail = countIn(
-            "SELECT COUNT(*) FROM expert_contact WHERE expert_email IN (%s)",
+            "SELECT COUNT(*) FROM expert_contact WHERE active_primary_email IN (%s)",
             memberEmails,
             ownContactId
         )
@@ -708,13 +708,13 @@ class DiscoveryPersonOutreachGuardService(
             lookupIds,
             ownContactId
         ) > 0 || countIn(
-            "SELECT COUNT(*) FROM expert_contact WHERE expert_email IN (%s) AND bound_sender_account_code IS NOT NULL",
+            "SELECT COUNT(*) FROM expert_contact WHERE active_primary_email IN (%s) AND bound_sender_account_code IS NOT NULL",
             memberEmails,
             ownContactId
         ) > 0
 
     private fun anyAliasExists(memberEmails: List<String>): Boolean =
-        countIn("SELECT COUNT(*) FROM expert_email_alias WHERE normalized_email IN (%s)", memberEmails) > 0
+        countIn("SELECT COUNT(*) FROM expert_email_alias WHERE active_normalized_email IN (%s)", memberEmails) > 0
 
     private fun hasSentIntroduction(memberDocIds: List<String>): Boolean {
         if (memberDocIds.isEmpty()) return false

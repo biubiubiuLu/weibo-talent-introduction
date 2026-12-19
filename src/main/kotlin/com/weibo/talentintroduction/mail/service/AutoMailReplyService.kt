@@ -26,6 +26,7 @@ import com.weibo.talentintroduction.mail.repository.MailRecordRepository
 import com.weibo.talentintroduction.campaign.service.MeetingScheduleService
 import com.weibo.talentintroduction.expert.service.ExpertIndexWriterService
 import com.weibo.talentintroduction.template.service.MailComposeTemplateService
+import com.weibo.talentintroduction.campaign.service.ExpertContactArchiveGuard
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
@@ -73,7 +74,8 @@ class AutoMailReplyService(
     /** 单信处理事务边界：实际执行主体（含全部现有 DB 写）显式包裹，覆盖同类与外部调用。 */
     private val transactionTemplate: TransactionTemplate,
     /** I-1/I-2/I-7：首封自动回复判断（只读锁/查询；本服务在事务末尾负责唯一写入）。 */
-    private val inboundAutoResponseDetector: InboundAutoResponseDetector
+    private val inboundAutoResponseDetector: InboundAutoResponseDetector,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) {
     private val log = LoggerFactory.getLogger(AutoMailReplyService::class.java)
     private val duplicateInboundWindowMinutes = 30L
@@ -291,8 +293,9 @@ class AutoMailReplyService(
         val account = (routing as RecipientRouting.Resolved).account
         val accountCode = account.accountCode
 
-        val contact = expertEmailAliasService.findContactByEmailOrAlias(received.from)
-            ?: resolveExternalCcReplyContact(received)
+        val contact = (expertEmailAliasService.findContactByEmailOrAlias(received.from)
+            ?: resolveExternalCcReplyContact(received))
+            ?.takeIf { candidate -> candidate.archivedAt == null && candidate.id?.let { archiveGuard?.lockActive(it) } != false }
         // I-7：已匹配专家即先锁定既有 contact 行（只锁不改），必须早于本封任何写入；
         // 未匹配路径不取锁。该锁只串行同一专家的事务，不改变原分支结果。
         contact?.id?.let { inboundAutoResponseDetector.lockContact(it) }
@@ -854,7 +857,7 @@ class AutoMailReplyService(
             messageId = OutboundMessageIdFactory.newId("auto-reply", contactId.toString(), account.senderEmail),
             isReply = true
         )
-        val delivered = mailDeliveryService.send(account, reply)
+        val delivered = mailDeliveryService.send(account, reply.copy(expertContactId = contactId))
         val now = LocalDateTime.now()
 
         val outboundRecord = mailRecordRepository.save(
@@ -1401,7 +1404,7 @@ class AutoMailReplyService(
             messageId = OutboundMessageIdFactory.newId("meeting-invitation", contact.orcidId, account.senderEmail),
             isReply = true
         )
-        val delivered = mailDeliveryService.send(account, mail)
+        val delivered = mailDeliveryService.send(account, mail.copy(expertContactId = contactId))
         val now = LocalDateTime.now()
         val saved = mailRecordRepository.save(
             MailRecord(

@@ -230,8 +230,12 @@ class MailReviewDraftRepository(private val jdbc: NamedParameterJdbcTemplate, pr
             "user1" -> "d.owner_username=:actor AND EXISTS (SELECT 1 FROM expert_mail_read_access g WHERE g.username=:actor AND g.expert_contact_id=d.expert_contact_id)"
             else -> "1=0"
         }
-        return " WHERE $role" + (if (contactId == null) "" else " AND d.expert_contact_id=:contact") +
-            (if (includeDeleted) "" else " AND d.deleted_at IS NULL")
+        val contact = if (contactId == null) {
+            " AND NOT EXISTS (SELECT 1 FROM expert_contact ac WHERE ac.id=d.expert_contact_id AND ac.archived_at IS NOT NULL)"
+        } else {
+            " AND d.expert_contact_id=:contact"
+        }
+        return " WHERE $role" + contact + (if (includeDeleted) "" else " AND d.deleted_at IS NULL")
     }
     fun list(actor: String, contactId: Long?, page: Int, size: Int, includeDeleted: Boolean): List<MailReviewDraftRow> = jdbc.query(
         "SELECT d.* FROM mailbox_review_draft d" + visibility(actor, contactId, includeDeleted) + " ORDER BY d.updated_at DESC,d.id DESC LIMIT :size OFFSET :offset",

@@ -1,6 +1,8 @@
 package com.weibo.talentintroduction.audit.domain
 
 enum class OperatorActionType(val summary: String) {
+    ARCHIVE_EXPERT_CONTACT("删除专家"),
+    RESTORE_EXPERT_CONTACT("恢复专家"),
     CHANGE_PRIMARY_EMAIL("变更专家主邮箱"),
     EDIT_EXPERT_TEMPLATE_VARIABLES("编辑专家模板变量"),
     CHANGE_OPERATOR_STATUS("变更专家状态"),

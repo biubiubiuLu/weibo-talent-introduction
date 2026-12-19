@@ -66,7 +66,7 @@ interface InboundMailProcessingRepository : CrudRepository<InboundMailProcessing
         imapUid: Long
     ): List<InboundMailProcessing>
 
-    @Query("SELECT id FROM expert_contact WHERE id = :contactId FOR UPDATE")
+    @Query("SELECT id FROM expert_contact WHERE id = :contactId AND archived_at IS NULL FOR UPDATE")
     fun lockPendingContact(contactId: Long): Long?
 
     /** A current read after the contact lock, not a repeatable-read snapshot. */
@@ -177,6 +177,8 @@ interface InboundMailProcessingRepository : CrudRepository<InboundMailProcessing
     @Query("""
         SELECT * FROM inbound_mail_processing
         WHERE process_status = 'MANUAL_REVIEW'
+          AND NOT EXISTS (SELECT 1 FROM expert_contact archived
+                          WHERE archived.id = inbound_mail_processing.expert_contact_id AND archived.archived_at IS NOT NULL)
           AND pending_owner_username = :actor
           AND EXISTS (SELECT 1 FROM mail_sender_account a
                        WHERE a.account_code = sender_account_code AND a.account_code <> 'SIMULATOR_NOOP')
@@ -201,6 +203,8 @@ interface InboundMailProcessingRepository : CrudRepository<InboundMailProcessing
     @Query("""
         SELECT COUNT(*) FROM inbound_mail_processing
         WHERE process_status = 'MANUAL_REVIEW'
+          AND NOT EXISTS (SELECT 1 FROM expert_contact archived
+                          WHERE archived.id = inbound_mail_processing.expert_contact_id AND archived.archived_at IS NOT NULL)
           AND pending_owner_username = :actor
           AND EXISTS (SELECT 1 FROM mail_sender_account a
                        WHERE a.account_code = sender_account_code AND a.account_code <> 'SIMULATOR_NOOP')
@@ -226,6 +230,8 @@ interface InboundMailProcessingRepository : CrudRepository<InboundMailProcessing
         SELECT * FROM inbound_mail_processing
         WHERE ((process_status = 'MANUAL_REVIEW' AND expert_contact_id IS NULL)
                OR (process_status = 'PROCESSED' AND reason_type = 'AUTO_RESPONSE' AND resolved_at IS NULL))
+          AND NOT EXISTS (SELECT 1 FROM expert_contact archived
+                          WHERE archived.id = inbound_mail_processing.expert_contact_id AND archived.archived_at IS NOT NULL)
           AND pending_owner_username = :actor
           AND :actor <> 'user1'
           AND sender_account_code IN (:accountCodes)
@@ -248,6 +254,8 @@ interface InboundMailProcessingRepository : CrudRepository<InboundMailProcessing
         SELECT COUNT(*) FROM inbound_mail_processing
         WHERE ((process_status = 'MANUAL_REVIEW' AND expert_contact_id IS NULL)
                OR (process_status = 'PROCESSED' AND reason_type = 'AUTO_RESPONSE' AND resolved_at IS NULL))
+          AND NOT EXISTS (SELECT 1 FROM expert_contact archived
+                          WHERE archived.id = inbound_mail_processing.expert_contact_id AND archived.archived_at IS NOT NULL)
           AND pending_owner_username = :actor
           AND :actor <> 'user1'
           AND sender_account_code IN (:accountCodes)

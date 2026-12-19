@@ -30,7 +30,7 @@ class ContactCountryBackfillService(
 
     @Transactional
     fun runBackfill(): ContactCountryBackfillResult {
-        val all = expertContactRepository.findAll().toList()
+        val all = expertContactRepository.findAll().filter { it.archivedAt == null }
         val pending = all.filter { it.country == null }
         val skipped = all.size - pending.size
 

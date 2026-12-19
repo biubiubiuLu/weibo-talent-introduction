@@ -254,8 +254,8 @@ class DiscoveryPaperReprocessApplyService(private val repository: DiscoveryPaper
         requireNotNull(docId)
         result.put("docId", docId)
         val profile = raw?.let { writer.discoveryProfile(docId, it.source) }
-        val contact = jdbc.queryForObject("""SELECT (EXISTS(SELECT 1 FROM expert_contact WHERE LOWER(TRIM(expert_email))=? OR orcid_id=?)
-            OR EXISTS(SELECT 1 FROM expert_email_alias WHERE normalized_email=?))""", Boolean::class.java, email, docId, email) == true
+        val contact = jdbc.queryForObject("""SELECT (EXISTS(SELECT 1 FROM expert_contact WHERE active_primary_email=? OR orcid_id=?)
+            OR EXISTS(SELECT 1 FROM expert_email_alias WHERE active_normalized_email=?))""", Boolean::class.java, email, docId, email) == true
         val admission = admissions.findAdmission(docId)
         val protected = contact || hits.any { it.level == ExpertIndexLevel.APPLICATION } || admission?.decisionEnum?.manual == true ||
             admission?.decision == "LEGACY_APPROVED" || profile?.dataSource.orEmpty().contains("SBIR", true) ||

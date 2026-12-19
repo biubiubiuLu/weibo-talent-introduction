@@ -53,7 +53,7 @@ class OperatorStatusReconcileService(
 
     /** 全表扫描 + 内存比对（expert_contact 2062 行 / mail_record 2157 行，规模小，一次读入）。 */
     fun reconcile(): ReconcileReport {
-        val contacts = expertContactRepository.findAll().toList()
+        val contacts = expertContactRepository.findAll().filter { it.archivedAt == null }
         val mailRecords = mailRecordRepository.findAll()
         val attachments = mailAttachmentRepository.findAll()
         val bounces = bounceRecordRepository.findAll()

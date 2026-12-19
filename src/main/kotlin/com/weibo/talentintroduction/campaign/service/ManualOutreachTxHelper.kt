@@ -20,7 +20,8 @@ class ManualOutreachTxHelper(
     private val mailSendAttemptRepository: MailSendAttemptRepository,
     private val expertOperatorStatusService: ExpertOperatorStatusService,
     /** 09: 首发保护联动（link SENT 于成功原事务）。可选 —— 省略时既有行为逐字不变。 */
-    private val outreachGuardService: DiscoveryPersonOutreachGuardService? = null
+    private val outreachGuardService: DiscoveryPersonOutreachGuardService? = null,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) {
     /**
      * Atomically records a successful send: transition contact NEW→INTRO_SENT,
@@ -46,25 +47,27 @@ class ManualOutreachTxHelper(
     ) {
         val now = LocalDateTime.now()
 
-        // 1. Transition contact state: NEW → INTRO_SENT
-        val transitioned = conversationStateService.transition(
-            contact = contact,
-            toStatus = ConversationStatus.INTRO_SENT,
-            reason = "MANUAL_BULK_OUTREACH",
-            source = "MANUAL",
-            now = now
-        ) {
-            it.copy(lastMailAt = now)
+        if (archiveGuard?.lockActive(requireNotNull(contact.id)) != false) {
+            // 1. Transition contact state: NEW → INTRO_SENT
+            val transitioned = conversationStateService.transition(
+                contact = contact,
+                toStatus = ConversationStatus.INTRO_SENT,
+                reason = "MANUAL_BULK_OUTREACH",
+                source = "MANUAL",
+                now = now
+            ) {
+                it.copy(lastMailAt = now)
+            }
+
+            // 1b. I-3: operator_status 收敛到唯一自动写入口（transition 之后调用，
+            // 用 transition 返回值；目标集按构造必为 NOT_CONTACTED，I-1 单调判断恒真）
+            expertOperatorStatusService.updateAutomatically(
+                transitioned,
+                OperatorStatus.CONTACTED,
+                "MANUAL_BULK_OUTREACH"
+            )
+
         }
-
-        // 1b. I-3: operator_status 收敛到唯一自动写入口（transition 之后调用，
-        // 用 transition 返回值；目标集按构造必为 NOT_CONTACTED，I-1 单调判断恒真）
-        expertOperatorStatusService.updateAutomatically(
-            transitioned,
-            OperatorStatus.CONTACTED,
-            "MANUAL_BULK_OUTREACH"
-        )
-
         // 2. Create mail record
         mailRecordRepository.save(
             MailRecord(

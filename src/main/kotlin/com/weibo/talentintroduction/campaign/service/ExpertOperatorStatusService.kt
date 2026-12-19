@@ -13,7 +13,8 @@ import org.springframework.transaction.annotation.Transactional
 class ExpertOperatorStatusService(
     private val expertContactRepository: ExpertContactRepository,
     private val operatorActionLogService: OperatorActionLogService,
-    private val expertIndexWriterService: ExpertIndexWriterService
+    private val expertIndexWriterService: ExpertIndexWriterService,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) {
     @Transactional
     fun changeStatus(
@@ -81,6 +82,7 @@ class ExpertOperatorStatusService(
      */
     @Transactional
     fun markEmailInvalid(contact: ExpertContact, reason: String): ExpertContact {
+        if (contact.archivedAt != null || contact.id?.let { archiveGuard?.lockActive(it) } == false) return contact
         // I-4：已推进状态不回退 —— 已回信即证明地址可达
         val current = OperatorStatus.entries.firstOrNull { it.name == contact.operatorStatus }
         if (current != null && current.ordinal >= OperatorStatus.REPLIED.ordinal) {

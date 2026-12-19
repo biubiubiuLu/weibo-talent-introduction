@@ -1,5 +1,6 @@
 package com.weibo.talentintroduction.mail.service
 
+import com.weibo.talentintroduction.campaign.service.ExpertContactArchiveGuard
 import com.weibo.talentintroduction.auth.config.MailReadOnlyPolicy
 import com.weibo.talentintroduction.campaign.domain.MailSendAttemptStatus
 import com.weibo.talentintroduction.campaign.domain.MeetingCalendarInput
@@ -79,7 +80,8 @@ class DelayedManualReplyService(
     private val mailRecords: MailRecordRepository,
     private val attachments: OutboundAttachmentService,
     private val properties: ManualReplyDelayProperties = ManualReplyDelayProperties(),
-    transactionManager: PlatformTransactionManager
+    transactionManager: PlatformTransactionManager,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) {
     companion object {
         private val log = LoggerFactory.getLogger(DelayedManualReplyService::class.java)
@@ -120,6 +122,7 @@ class DelayedManualReplyService(
     ): DelayedEnqueueOutcome {
         requireActor(actor)
         DelayedManualReplySnapshotCodec.validate(snapshot)
+        archiveGuard?.requireActive(snapshot.payload.contactId)
         val source = lockEnqueueSource(snapshot, actor)
         val payload = payloadOf(snapshot, source, actor)
         val reservation = attempts.reserveDelayed(payload)
@@ -302,6 +305,7 @@ class DelayedManualReplyService(
             throw conflict(error?.code ?: DelayedReplyPublicError.SNAPSHOT_INVALID.code,
                 error?.message ?: DelayedReplyPublicError.SNAPSHOT_INVALID.message)
         val snapshot = decodeSnapshot(observed)
+        archiveGuard?.requireActive(observed.expertContactId)
         val source = lockTransitionSource(observed, snapshot)
         requireRuntimeAvailable(snapshot)
         val attempt = attempts.lockDelayedAttempt(observed.sendAttemptId)

@@ -159,8 +159,8 @@ class DiscoveryCountryRefreshService(
     private fun contacted(profile: ExpertProfile): Boolean {
         val email = DiscoveryIdentity.normalizedEmail(profile.email)
         val orcid = profile.externalIds?.let { mapper.readTree(it).path("orcid").asText(null) }?.let(::normalizeOrcid)
-        return jdbc.queryForObject("""SELECT (EXISTS(SELECT 1 FROM expert_contact WHERE LOWER(TRIM(expert_email))=? OR orcid_id=?)
-            OR EXISTS(SELECT 1 FROM expert_email_alias WHERE normalized_email=?))""", Boolean::class.java, email, orcid, email) == true
+        return jdbc.queryForObject("""SELECT (EXISTS(SELECT 1 FROM expert_contact WHERE active_primary_email=? OR orcid_id=?)
+            OR EXISTS(SELECT 1 FROM expert_email_alias WHERE active_normalized_email=?))""", Boolean::class.java, email, orcid, email) == true
     }
 
     private fun save(item: VerificationItem, report: MutableMap<String, Any?>, reason: String? = null) {

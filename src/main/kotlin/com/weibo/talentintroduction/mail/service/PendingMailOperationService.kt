@@ -835,6 +835,7 @@ class PendingMailOperationService(
         cc: List<String> = emptyList()
     ): PreparedManualReplyOutcome {
         val contact = source.contact
+        check(contact.archivedAt == null) { "专家已归档" }
         val normalizedCc = CcRecipientsCodec.normalizeAndValidate(cc, contact.expertEmail)
         require(rawSubject.isNotBlank()) { "Subject is required" }
         require(htmlBody.isNotBlank()) { "HTML body is required" }
@@ -1373,6 +1374,7 @@ class PendingMailOperationService(
     ): PendingMailSendResult {
         val source = prepared.source
         val contact = source.contact
+        check(contact.archivedAt == null) { "专家已归档" }
         val renderedSubject = prepared.renderedSubject
         val finalTextBody = prepared.finalTextBody
         val finalHtmlBody = prepared.finalHtmlBody
@@ -1411,7 +1413,7 @@ class PendingMailOperationService(
                 )
 
                 try {
-                    val delivered = mailDeliveryService.send(source.account, mail)
+                    val delivered = mailDeliveryService.send(source.account, mail.copy(expertContactId = source.contactId))
                     val classification = classifyDelivery(delivered)
 
                     if (classification.isSent) {

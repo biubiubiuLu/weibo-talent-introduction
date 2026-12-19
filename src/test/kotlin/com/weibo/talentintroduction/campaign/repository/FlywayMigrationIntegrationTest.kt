@@ -200,11 +200,11 @@ class FlywayMigrationIntegrationTest {
     }
 
     @Test
-    fun `fresh empty database reaches V184 and creates serial and role tables`() {
+    fun `fresh empty database reaches V185 and creates serial and role tables`() {
         val flyway = flyway()
         flyway.clean()
         val result = flyway.migrate()
-        assertEquals("184", result.targetSchemaVersion)
+        assertEquals("185", result.targetSchemaVersion)
         connection().use { c ->
             assertTrue(c.tableExists("expert_role"))
             assertTrue(c.tableExists("expert_role_binding"))

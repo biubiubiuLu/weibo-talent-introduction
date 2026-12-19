@@ -68,12 +68,13 @@ class ExpertContactManagementService(
     }
 
     fun getContactDetail(contactId: Long): ExpertContactDetail {
-        val contact = getContact(contactId)
+        val contact = expertContactRepository.findById(contactId)
+            .orElseThrow { error("Expert contact not found: $contactId") }
         val mails = mailRecordRepository.findAllByExpertContactIdOrderByCreatedAtAsc(contactId)
         val attachments = mails
             .mapNotNull { it.id }
             .flatMap(mailAttachmentRepository::findAllByMailRecordIdOrderByCreatedAtAsc)
-            .filter { ExpertMaterialEligibility.isMaterial(it.fileName, it.contentType) }
+            .filter { contact.archivedAt != null || ExpertMaterialEligibility.isMaterial(it.fileName, it.contentType) }
         val documents = expertDocumentRepository.findAllByExpertContactIdOrderByCreatedAtAsc(contactId)
         val documentAttachments = mailAttachmentRepository
             .findAllById(documents.map { it.mailAttachmentId }).associateBy { it.id }
@@ -463,6 +464,7 @@ class ExpertContactManagementService(
     private fun getContact(contactId: Long): ExpertContact =
         expertContactRepository.findById(contactId)
             .orElseThrow { error("Expert contact not found: $contactId") }
+            .also { check(it.archivedAt == null) { "专家已归档" } }
 
     private fun getLatestOpenHandoff(contactId: Long): ManualHandoff =
         manualHandoffRepository.findFirstByExpertContactIdAndHandoffStatusInOrderByUpdatedAtDesc(
@@ -470,7 +472,7 @@ class ExpertContactManagementService(
         ) ?: error("No open manual handoff found for expert contact: $contactId")
 
     fun getAutoReplySummary(): AutoReplySummary {
-        val allContacts = expertContactRepository.findAll().toList()
+        val allContacts = expertContactRepository.findAll().filter { it.archivedAt == null }
         val total = allContacts.size
         val enabled = allContacts.count { it.autoReplyEnabled }
         val disabled = allContacts.count { !it.autoReplyEnabled }

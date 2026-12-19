@@ -21,7 +21,7 @@ class ExpertEmailAliasService(
         expertContactRepository.findFirstByExpertEmailOrderByUpdatedAtDesc(email)?.let { return it }
         val alias = expertEmailAliasRepository.findByNormalizedEmail(normalized)
             ?: return null
-        return expertContactRepository.findById(alias.expertContactId).orElse(null)
+        return expertContactRepository.findById(alias.expertContactId).orElse(null)?.takeIf { it.archivedAt == null }
     }
 
     fun findContactByEmailOrAlias(email: String): ExpertContact? {
@@ -30,7 +30,7 @@ class ExpertEmailAliasService(
         expertContactRepository.findFirstByExpertEmailOrderByUpdatedAtDesc(email)?.let { return it }
         val alias = expertEmailAliasRepository.findByNormalizedEmail(normalized)
             ?: return null
-        return expertContactRepository.findById(alias.expertContactId).orElse(null)
+        return expertContactRepository.findById(alias.expertContactId).orElse(null)?.takeIf { it.archivedAt == null }
     }
 
     @Transactional
@@ -39,8 +39,7 @@ class ExpertEmailAliasService(
         email: String,
         source: String = "MANUAL_ADD"
     ): ExpertEmailAlias {
-        expertContactRepository.findById(expertContactId)
-            .orElseThrow { error("Expert contact not found: $expertContactId") }
+        requireActiveContact(expertContactId)
         val normalized = normalizeEmail(email)
         require(!expertEmailAliasRepository.existsByNormalizedEmail(normalized)) {
             "Alias already bound to another contact: $email"
@@ -74,11 +73,20 @@ class ExpertEmailAliasService(
         return addAlias(expertContactId, email, source)
     }
 
+    private fun requireActiveContact(contactId: Long) {
+        expertContactRepository.lockByIdForUpdate(contactId)
+        val contact = expertContactRepository.findById(contactId).orElseThrow { error("Expert contact not found: $contactId") }
+        check(contact.archivedAt == null) { "专家已归档" }
+    }
+
     fun listAliases(expertContactId: Long): List<ExpertEmailAlias> =
         expertEmailAliasRepository.findAllByExpertContactIdOrderByCreatedAtAsc(expertContactId)
 
     @Transactional
     fun deleteAlias(aliasId: Long) {
-        expertEmailAliasRepository.deleteById(aliasId)
+        expertEmailAliasRepository.findById(aliasId).ifPresent { alias ->
+            requireActiveContact(alias.expertContactId)
+            expertEmailAliasRepository.deleteById(aliasId)
+        }
     }
 }

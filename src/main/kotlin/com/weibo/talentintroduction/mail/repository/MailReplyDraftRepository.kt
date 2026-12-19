@@ -99,7 +99,7 @@ class MailReplyDraftRepository(private val jdbc: NamedParameterJdbcTemplate) {
     private fun listParams(owner: String, scope: String?, search: String?): Map<String, Any?> = mapOf("owner" to owner,"scope" to scope,
         "search" to ("%" + search.orEmpty().replace("!","!!").replace("%","!%").replace("_","!_") + "%"))
     fun list(owner: String, scope: String?, search: String?, page: Int, size: Int): MailReplyDraftList {
-        val filter = " WHERE d.username=:owner AND d.state='ACTIVE'" + scopeSql(scope) + accessSql(owner) +
+        val filter = " WHERE d.username=:owner AND d.state='ACTIVE' AND NOT EXISTS (SELECT 1 FROM expert_contact ac WHERE ac.id=d.expert_contact_id AND ac.archived_at IS NOT NULL)" + scopeSql(scope) + accessSql(owner) +
             if (search.isNullOrEmpty()) "" else " AND (c.expert_name LIKE :search ESCAPE '!' OR c.expert_email LIKE :search ESCAPE '!' OR d.subject LIKE :search ESCAPE '!')"
         val params = listParams(owner,scope,search) + mapOf("limit" to size,"offset" to page.toLong()*size)
         val total = jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_reply_draft d LEFT JOIN expert_contact c ON c.id=d.expert_contact_id$filter",params,Long::class.java) ?: 0
@@ -115,7 +115,7 @@ class MailReplyDraftRepository(private val jdbc: NamedParameterJdbcTemplate) {
         return MailReplyDraftList(items,total,page,size)
     }
     fun summaries(owner: String, scope: String?, contacts: List<Long>): MailReplyDraftSummaries {
-        val filter = " WHERE d.username=:owner AND d.state='ACTIVE'" + scopeSql(scope) + accessSql(owner)
+        val filter = " WHERE d.username=:owner AND d.state='ACTIVE' AND NOT EXISTS (SELECT 1 FROM expert_contact ac WHERE ac.id=d.expert_contact_id AND ac.archived_at IS NOT NULL)" + scopeSql(scope) + accessSql(owner)
         val params = mapOf("owner" to owner,"scope" to scope,"contacts" to contacts)
         val total = jdbc.queryForObject("SELECT COUNT(*) FROM mailbox_reply_draft d$filter",params,Long::class.java) ?: 0
         val counts = if (contacts.isEmpty()) emptyMap() else jdbc.query("SELECT d.expert_contact_id,COUNT(*) AS n FROM mailbox_reply_draft d$filter AND d.expert_contact_id IN (:contacts) GROUP BY d.expert_contact_id",params,

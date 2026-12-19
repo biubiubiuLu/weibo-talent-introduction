@@ -113,7 +113,7 @@ class BatchRecipientReadRepository(private val jdbcTemplate: JdbcTemplate) {
         private const val BOUND_SQL = """
             SELECT DISTINCT orcid_id
               FROM expert_contact
-             WHERE orcid_id IN (/* VALUES */)
+             WHERE archived_at IS NULL AND orcid_id IN (/* VALUES */)
                AND bound_sender_account_code IS NOT NULL
                AND bound_sender_account_code <> ''
         """
@@ -127,7 +127,7 @@ class BatchRecipientReadRepository(private val jdbcTemplate: JdbcTemplate) {
         private const val EMAIL_INVALID_SQL = """
             SELECT DISTINCT orcid_id
               FROM expert_contact
-             WHERE orcid_id IN (/* VALUES */)
+             WHERE archived_at IS NULL AND orcid_id IN (/* VALUES */)
                AND operator_status = 'EMAIL_INVALID'
         """
 

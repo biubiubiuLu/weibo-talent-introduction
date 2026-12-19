@@ -1,5 +1,6 @@
 package com.weibo.talentintroduction.mail.service
 
+import com.weibo.talentintroduction.campaign.service.ExpertContactArchiveGuard
 import com.weibo.talentintroduction.audit.domain.OperatorActionType
 import com.weibo.talentintroduction.audit.service.OperatorActionLogService
 import com.weibo.talentintroduction.campaign.domain.MailSendAttemptStatus
@@ -45,7 +46,8 @@ class ManualReplySendAttemptService(
     // fast-p 03 (I-3)：排队任务与同步入口互斥的唯一读取点。只读仓储（不是 service），
     // 避免与 DelayedManualReplyService 形成构造环；未接线时同步行为逐字不变。
     private val delayedManualReplyRepository: DelayedManualReplyRepository? = null,
-    private val mailboxSuspensionService: MailboxSuspensionService? = null
+    private val mailboxSuspensionService: MailboxSuspensionService? = null,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) {
     companion object {
         private val log = LoggerFactory.getLogger(ManualReplySendAttemptService::class.java)
@@ -454,6 +456,7 @@ class ManualReplySendAttemptService(
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
     fun prepareAndClaim(payload: SendPayload): ClaimedAttempt {
+        archiveGuard?.requireActive(payload.contactId)
         require(payload.draftSendRef == null || payload.reviewSendRef == null) { "Conflicting draft references" }
         val reviewRef = payload.reviewSendRef
         val review = reviewRef?.let { reviewService().lockForSend(it) }

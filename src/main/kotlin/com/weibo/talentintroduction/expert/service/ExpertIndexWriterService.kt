@@ -1,5 +1,6 @@
 package com.weibo.talentintroduction.expert.service
 
+import com.weibo.talentintroduction.campaign.service.ExpertContactArchiveGuard
 import com.weibo.talentintroduction.discovery.service.DiscoveryEsRetry
 
 import com.weibo.talentintroduction.expert.domain.DiscoveryIdentity
@@ -37,7 +38,8 @@ class ExpertIndexWriterService(
     private val expertIndexService: ExpertIndexService,
     private val objectMapper: ObjectMapper,
     private val expertPromotionAuditService: ExpertPromotionAuditService,
-    private val expertContactRepository: ExpertContactRepository
+    private val expertContactRepository: ExpertContactRepository,
+    private val archiveGuard: ExpertContactArchiveGuard? = null
 ) {
     private val log = LoggerFactory.getLogger(ExpertIndexWriterService::class.java)
     private val dateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
@@ -412,6 +414,7 @@ class ExpertIndexWriterService(
         }
     }
 
+    @org.springframework.transaction.annotation.Transactional
     fun promoteToApplication(
         orcid: String,
         contact: ExpertContact,
@@ -420,6 +423,7 @@ class ExpertIndexWriterService(
         triggeredBy: String = TriggeredBy.SYSTEM,
         operatorName: String? = null
     ): Boolean {
+        if (archiveGuard?.lockIdentityIsActive(orcid) == false) return false
         val audit = expertPromotionAuditService.create(contact, orcid, sourceInboundId, triggeredBy, operatorName)
         val normalizedOrcid = ExpertIdNormalizer.normalize(orcid)
         val candidateIndex = expertIndexService.indexName(ExpertIndexLevel.CANDIDATE)
@@ -539,7 +543,9 @@ class ExpertIndexWriterService(
         }
     }
 
+    @org.springframework.transaction.annotation.Transactional
     fun promoteToCandidate(orcid: String, contact: ExpertContact): Boolean {
+        if (archiveGuard?.lockIdentityIsActive(orcid) == false) return false
         val normalizedOrcid = ExpertIdNormalizer.normalize(orcid)
         val rawIndex = expertIndexService.indexName(ExpertIndexLevel.RAW)
         val candidateIndex = expertIndexService.indexName(ExpertIndexLevel.CANDIDATE)
@@ -610,7 +616,9 @@ class ExpertIndexWriterService(
         }
     }
 
+    @org.springframework.transaction.annotation.Transactional
     fun indexToRaw(orcid: String, profile: Map<String, Any?>): Boolean {
+        if (archiveGuard?.lockIdentityIsActive(orcid, profile["orcidId"]?.toString().orEmpty()) == false) return false
         val normalizedOrcid = ExpertIdNormalizer.normalize(orcid)
         val rawIndex = expertIndexService.indexName(ExpertIndexLevel.RAW)
         val putUrl = "${properties.baseUrl}/$rawIndex/_doc/$normalizedOrcid" +
@@ -902,11 +910,13 @@ class ExpertIndexWriterService(
      * 只有复读身份一致才算「已存在」，否则身份冲突。**绝不**写 `filterResult`/`identityVerification`/
      * 机构/国家来伪装自动通过 —— 正文逐字来自 RAW 源。
      */
+    @org.springframework.transaction.annotation.Transactional
     fun projectDiscoveryCandidate(
         docId: String,
         source: Map<String, Any?>,
         decision: String
     ): DiscoveryCandidateProjection {
+        if (archiveGuard?.lockIdentityIsActive(docId, source["orcidId"]?.toString().orEmpty()) == false) return DiscoveryCandidateProjection.NOT_ADMITTED
         if (docId.isBlank()) return DiscoveryCandidateProjection.SOURCE_MISSING
         if (decision !in ADMITTED_DECISIONS) return DiscoveryCandidateProjection.NOT_ADMITTED
         if (source.isEmpty()) return DiscoveryCandidateProjection.SOURCE_MISSING
@@ -969,7 +979,9 @@ class ExpertIndexWriterService(
         }
     }
 
+    @org.springframework.transaction.annotation.Transactional
     fun writeCandidateDocument(docId: String, doc: Map<String, Any?>): Boolean {
+        if (archiveGuard?.lockIdentityIsActive(docId, doc["orcidId"]?.toString().orEmpty()) == false) return false
         val candidateIndex = expertIndexService.indexName(ExpertIndexLevel.CANDIDATE)
         val putUrl = "${properties.baseUrl}/$candidateIndex/_doc/$docId" +
             if (doc["identityVerification"] != null) "?op_type=create" else ""

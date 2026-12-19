@@ -9984,6 +9984,9 @@ function renderContactListItems() {
                             <span>${escapeHtml(contact.discoveryEmailCount > 1 ? `${contact.email || "邮箱未知"} · 共 ${contact.discoveryEmailCount} 个邮箱` : (contact.email || "邮箱未知"))}</span>
                         </div>
                     </div>
+                    ${typeof canArchiveExperts === "function" && canArchiveExperts() && contact.contactId
+                        ? `<button type="button" class="button small" data-action="archive-expert" data-id="${Number(contact.contactId)}">删除</button>`
+                        : ""}
                     ${badge(status, statusType)}
                 </div>
                 ${contact.employment || tagsHtml || hIndexBadge || enrichedBadge || bindingText || boundRoleBadge || expertTypeChip ? `
@@ -14639,6 +14642,7 @@ function renderMailItem(mail) {
                 </div>
                 <div class="mail-meta-time">
                     <span>${escapeHtml(formatMailTime(mail))}</span>
+                    ${mail.senderAccountCode ? `<span>${escapeHtml(mail.senderAccountCode)}</span>` : ""}
                     ${mail.sendStatus ? badge(mail.sendStatus, mail.sendStatus === "SENT" ? "ok" : "warn") : ""}
                 </div>
             </div>
@@ -14915,6 +14919,27 @@ async function loadContactDetail(contactId, generation) {
     ]);
     if (!isCurrentContactDetailPresentation(generation)) return;
     const contact = detail.contact;
+    if (contact.archivedAt) {
+        $("#contactHeadActions").hidden = true;
+        $("#contactHeadActions").innerHTML = "";
+        const host = $("#contactDetail");
+        if (typeof unmountExpertMaterialsHosts === "function") unmountExpertMaterialsHosts(host);
+        host.classList.remove("detail-empty");
+        host.innerHTML = `${backToListBtnHtml()}
+            <div class="detail">
+                <h2>${escapeHtml(contact.expertName || contact.expertEmail)} · 已归档</h2>
+                <p>${escapeHtml(contact.expertEmail)} · #${Number(contact.id)} · ${escapeHtml(contact.orcidId || "")}</p>
+                <p>原绑定发件账号：${escapeHtml(contact.boundSenderAccountCode || "未绑定")}</p>
+                <h3>历史邮件</h3>
+                ${(detail.mails || []).slice().reverse().map(renderMailItem).join("") || "<p>暂无历史邮件</p>"}
+                <h3>历史附件</h3>
+                ${renderMailboxAttachments(detail.attachments || [])}
+                <h3>操作记录</h3>
+                ${(logs.records || []).map(log => `<p>${escapeHtml(log.createdAt || "")} · ${escapeHtml(log.operatorName || "")} · ${escapeHtml(log.actionSummary || "")}</p>`).join("")}
+            </div>`;
+        finishContactDetailPresentation(generation);
+        return contact;
+    }
     const expert = state.contacts.find(item => item.orcidId === state.selectedExpertOrcid) || {};
     const name = contact.expertName || contact.expertEmail || expert.displayName || "?";
     const initial = name.charAt(0).toUpperCase();
@@ -14966,6 +14991,9 @@ async function loadContactDetail(contactId, generation) {
                 <span>发送邮件</span>
             </button>
             <span class="contact-head-divider"></span>`}
+            ${typeof canArchiveExperts === "function" && canArchiveExperts()
+                ? `<button type="button" class="button small" data-action="archive-expert" data-id="${Number(contact.id)}">删除专家</button>`
+                : ""}
             <button type="button" class="button contact-head-more-toggle" id="contactHeadMoreToggle"
                     data-action="toggle-contact-head-more" aria-expanded="${state.contactHeadExpanded === true}">⚙ 更多</button>
         </div>
@@ -15258,6 +15286,7 @@ async function openContactInList(contactId) {
     if (!isCurrentContactDetailPresentation(generation)) return;
     const contact = await loadContactDetail(contactId, generation);
     if (!contact || !isCurrentContactDetailPresentation(generation)) return;
+    if (contact.archivedAt) return;
     state.selectedContactId = contact.id;
     state.selectedExpertOrcid = contact?.orcidId || null;
     const pinnedEntry = {
@@ -17219,9 +17248,99 @@ function openExpertMailbox(contactId, email) {
     setView("mailbox");
 }
 
+function canArchiveExperts() {
+    return state.authIdentity === "admin:admin";
+}
+
+async function confirmExpertArchive(id) {
+    if (!canArchiveExperts()) return;
+    const dialog = $("#expertArchiveConfirmDialog");
+    if (dialog.open || dialog.dataset.loading) return;
+    dialog.dataset.loading = "true";
+    try {
+        const impact = await api(`/api/expert-contacts/${id}/archive-impact`);
+        if (impact.archivedAt) {
+            showStatus("该专家已归档", "info");
+            return;
+        }
+        $("#expertArchiveImpact").innerHTML = `
+            <p><strong>${escapeHtml(impact.expertName || impact.email)}</strong> · #${Number(impact.id)}</p>
+            <p>${escapeHtml(impact.orcidId)} · ${escapeHtml(impact.email)}</p>
+            <p>归档后会移出活跃列表、停止匹配收信与发信、释放该联系人的主邮箱和 ${impact.aliases.length} 个别名。画像会从搜索索引清除。</p>
+            <p>保留 ${impact.mails} 封历史邮件、附件、原发件账号、草稿和审计记录。已提交的审核草稿恢复后需重新审核。</p>
+            ${impact.inFlight ? "<p role='alert'>请先取消待发邮件或核实在途邮件的投递结果。</p>" : ""}
+        `;
+        $("#expertArchiveConfirmBtn").disabled = Boolean(impact.inFlight);
+        dialog.returnValue = "";
+        const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+        dialog.showModal();
+        await closed;
+        if (dialog.returnValue !== "confirm") return;
+        await api(`/api/expert-contacts/${id}/archive`, {
+            method: "POST", body: JSON.stringify({ orcidId: impact.orcidId, email: impact.email })
+        });
+        if (state.pinnedContactEntry?.contactId === Number(id)) state.pinnedContactEntry = null;
+        if (Number(state.selectedContactId) === Number(id) || state.selectedExpertOrcid === impact.orcidId) {
+            state.selectedContactId = null;
+            state.selectedExpertOrcid = null;
+            await loadContactDetail(id, beginContactDetailPresentation());
+        }
+        await loadContacts();
+        showStatus("专家已归档，画像清理已排队", "success");
+    } finally {
+        delete dialog.dataset.loading;
+    }
+}
+
+async function openExpertArchiveList(beforeId = null) {
+    if (!canArchiveExperts()) return;
+    const dialog = $("#expertArchiveListDialog");
+    const host = $("#expertArchiveListRows");
+    if (!dialog.open) dialog.showModal();
+    host.textContent = "正在加载…";
+    const rows = await api(`/api/expert-contacts/archived${beforeId ? `?beforeId=${beforeId}` : ""}`);
+    const labels = { SNAPSHOT: "等待备份画像", DELETE: "等待清理画像", ARCHIVED: "已归档", RESTORE: "恢复处理中" };
+    host.innerHTML = rows.map(row => `
+        <div class="metadata-card">
+            <div><strong>${escapeHtml(row.expertName || row.email)}</strong> · #${Number(row.id)}</div>
+            <div>${escapeHtml(row.email)} · ${escapeHtml(row.orcidId)}</div>
+            <div>${escapeHtml(labels[row.phase] || row.phase || "")}${row.failureCode ? ` · ${escapeHtml(row.failureCode === "ADDRESS_OCCUPIED" ? "邮箱已被占用" : "画像同步失败")}` : ""}</div>
+            <div>
+                <button class="button small" data-archive-action="history" data-id="${Number(row.id)}">历史记录</button>
+                ${row.phase === "ARCHIVED" ? `<button class="button small" data-archive-action="restore" data-id="${Number(row.id)}">恢复</button>` : ""}
+                ${row.failureCode ? `<button class="button small" data-archive-action="archive-retry" data-id="${Number(row.id)}">重试同步</button>` : ""}
+            </div>
+        </div>`).join("") || "<p>没有已归档专家</p>";
+    if (rows.length === 50) host.insertAdjacentHTML("beforeend", `<button class="button small" data-archive-action="next" data-id="${Number(rows.at(-1).id)}">下一页</button>`);
+    if (beforeId) host.insertAdjacentHTML("beforeend", '<button class="button small" data-archive-action="first">回到首页</button>');
+}
+
+async function handleExpertArchiveListAction(button) {
+    const { archiveAction: action, id } = button.dataset;
+    if (action === "next") return openExpertArchiveList(Number(id));
+    if (action === "first") return openExpertArchiveList();
+    if (action === "history") {
+        $("#expertArchiveListDialog").close();
+        return loadContactDetail(Number(id), beginContactDetailPresentation());
+    }
+    if (action === "restore" && !window.confirm("恢复该专家并重新启用邮箱匹配？如原邮箱或别名已被占用，专家将继续归档。")) return;
+    if (action !== "restore" && action !== "archive-retry") return;
+    button.disabled = true;
+    try {
+        await api(`/api/expert-contacts/${Number(id)}/${action}`, { method: "POST" });
+        await openExpertArchiveList();
+    } finally {
+        button.disabled = false;
+    }
+}
+
 async function handleContactAction(element) {
     const id = element.dataset.id;
     const action = element.dataset.action;
+    if (action === "archive-expert") {
+        await confirmExpertArchive(Number(id));
+        return;
+    }
     if (action === "toggle-contact-head-more") {
         state.contactHeadExpanded = !state.contactHeadExpanded;
         const row = $("#contactHeadMoreRow");
@@ -20268,6 +20387,12 @@ function bindEvents() {
         state.tasksPage += 1;
         loadTasks().catch((error) => showStatus(error.message, "error"));
     });
+    $("#expertArchiveListBtn")?.addEventListener("click", () =>
+        openExpertArchiveList().catch(error => showStatus(error.message, "error")));
+    $("#expertArchiveListRows")?.addEventListener("click", event => {
+        const button = event.target.closest("button[data-archive-action]");
+        if (button) handleExpertArchiveListAction(button).catch(error => showStatus(error.message, "error"));
+    });
     $("#loadContactsBtn").addEventListener("click", () => {
         loadContacts().catch((e) => showStatus(e.message, "error"));
     });
@@ -22045,6 +22170,8 @@ function startAuthenticatedApp(username, mailReadOnly, role) {
         return;
     }
     state.authIdentity = identity;
+    const archiveButton = $("#expertArchiveListBtn");
+    if (archiveButton) archiveButton.hidden = identity !== "admin:admin";
     $("#loginOverlay").hidden = true;
     $("#changePasswordOverlay").hidden = true;
     const userDisplay = $("#currentUserDisplay");

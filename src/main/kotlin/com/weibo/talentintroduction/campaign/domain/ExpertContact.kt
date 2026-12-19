@@ -1,6 +1,7 @@
 package com.weibo.talentintroduction.campaign.domain
 
 import org.springframework.data.annotation.Id
+import org.springframework.data.annotation.ReadOnlyProperty
 import org.springframework.data.relational.core.mapping.Table
 import java.time.LocalDateTime
 
@@ -31,5 +32,7 @@ data class ExpertContact(
     val followUpMarked: Boolean = false,
     val followUpMarkedAt: LocalDateTime? = null,
     val createdAt: LocalDateTime? = null,
-    val updatedAt: LocalDateTime? = null
+    val updatedAt: LocalDateTime? = null,
+    @ReadOnlyProperty
+    val archivedAt: LocalDateTime? = null
 )
