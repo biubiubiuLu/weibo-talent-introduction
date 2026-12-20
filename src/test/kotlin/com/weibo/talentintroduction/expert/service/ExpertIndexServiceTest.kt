@@ -132,7 +132,22 @@ class ExpertIndexServiceTest {
 
     @Test
     fun `PUT returns 400 degrades to per-field PUT and does not block remaining indices`() {
-        // All three indices exist
+        val rawUrl = "${properties.baseUrl}/${properties.rawIndexName}"
+        val candidateUrl = "${properties.baseUrl}/${properties.candidateIndexName}"
+        val applicationUrl = "${properties.baseUrl}/${properties.applicationIndexName}"
+        val rawFields = requireNotNull(javaClass.getResourceAsStream("/es/orcid_info_raw.json"))
+            .use { mapper.readTree(it).path("mappings").path("properties") }
+        fun mappingFields(entity: HttpEntity<*>) =
+            mapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(entity.body).path("properties")
+
+        Mockito.`when`(
+            restTemplate.exchange(
+                Mockito.eq(applicationUrl),
+                Mockito.eq(HttpMethod.GET),
+                Mockito.any(),
+                Mockito.eq(com.fasterxml.jackson.databind.JsonNode::class.java)
+            )
+        ).thenReturn(ResponseEntity(mapper.createObjectNode(), HttpStatus.OK))
         Mockito.`when`(
             restTemplate.exchange(
                 Mockito.anyString(),
@@ -142,32 +157,51 @@ class ExpertIndexServiceTest {
             )
         ).thenReturn(ResponseEntity(HttpStatus.OK))
 
-        // First batch mapping PUT (RAW) returns 400 → per-field degradation kicks in;
-        // CANDIDATE/APPLICATION batch PUTs succeed
-        val entityCaptor = ArgumentCaptor.forClass(HttpEntity::class.java)
         Mockito.`when`(
             restTemplate.exchange(
                 Mockito.contains("/_mapping"),
                 Mockito.eq(HttpMethod.PUT),
-                entityCaptor.capture(),
+                Mockito.any(),
                 Mockito.eq(com.fasterxml.jackson.databind.JsonNode::class.java)
             )
-        ).thenThrow(HttpClientErrorException(HttpStatus.BAD_REQUEST))
-            .thenReturn(ResponseEntity(mapper.createObjectNode(), HttpStatus.OK))
+        ).thenAnswer { invocation ->
+            val url = invocation.getArgument<String>(0)
+            val fields = mappingFields(invocation.getArgument(2))
+            if (url == "$rawUrl/_mapping" && fields.size() > 1) {
+                throw HttpClientErrorException(HttpStatus.BAD_REQUEST)
+            }
+            ResponseEntity(mapper.createObjectNode(), HttpStatus.OK)
+        }
 
         service.bootstrapMappings()
 
-        val captured = entityCaptor.allValues
-        val batchPuts = captured.count {
-            ((it.body as Map<*, *>)["properties"] as Map<*, *>).size > 1
+        val requests = Mockito.mockingDetails(restTemplate).invocations.toList()
+        val expectedOrder = buildList {
+            add(HttpMethod.GET to applicationUrl)
+            add(HttpMethod.HEAD to rawUrl)
+            add(HttpMethod.PUT to "$rawUrl/_mapping")
+            repeat(rawFields.size()) { add(HttpMethod.PUT to "$rawUrl/_mapping") }
+            add(HttpMethod.HEAD to candidateUrl)
+            add(HttpMethod.PUT to "$candidateUrl/_mapping")
+            add(HttpMethod.HEAD to applicationUrl)
+            add(HttpMethod.PUT to "$applicationUrl/_mapping")
         }
-        val singleFieldPuts = captured.count {
-            ((it.body as Map<*, *>)["properties"] as Map<*, *>).size == 1
+        org.junit.jupiter.api.Assertions.assertEquals(
+            expectedOrder,
+            requests.map { it.getArgument<HttpMethod>(1) to it.getArgument<String>(0) }
+        )
+
+        val putFields = requests.filter { it.getArgument<HttpMethod>(1) == HttpMethod.PUT }
+            .map { mappingFields(it.getArgument(2)) }
+        org.junit.jupiter.api.Assertions.assertEquals(rawFields, putFields.first(), "RAW batch uses the full mapping")
+        val expectedFallback = rawFields.fields().asSequence().map { (name, definition) ->
+            mapper.createObjectNode().apply { set<com.fasterxml.jackson.databind.JsonNode>(name, definition) }
+        }.toSet()
+        val fallback = putFields.subList(1, 1 + rawFields.size())
+        org.junit.jupiter.api.Assertions.assertEquals(expectedFallback, fallback.toSet(), "RAW retries each declared field exactly once")
+        org.junit.jupiter.api.Assertions.assertTrue(putFields.takeLast(2).all { it.size() > 1 }) {
+            "CANDIDATE and APPLICATION each receive a batch mapping PUT"
         }
-        // I-2: all three indices still get their batch PUT attempt
-        org.junit.jupiter.api.Assertions.assertEquals(3, batchPuts, "each index must get one batch PUT attempt")
-        // Includes emailRouting alongside the existing RAW properties.
-        org.junit.jupiter.api.Assertions.assertEquals(38, singleFieldPuts, "RAW batch failure must degrade to per-field PUTs for every declared field")
     }
 
     @Test
