@@ -35,6 +35,10 @@ body.console-ui .console-theme-toggle { width:32px; padding:6px; flex-shrink:0; 
 :root[data-console-theme=dark] .console-ui .button.primary:not(:disabled) { background:#246aeb; border-color:#246aeb; color:#fff; box-shadow:0 1px 2px #0000000d; }
 :root[data-console-theme=dark] .console-ui .button.primary:not(:disabled):hover { background:#1858ce; border-color:#1858ce; color:#fff; }
 :root[data-console-theme=dark] .console-ui .button.danger { background:#f5e6e7; border-color:#e7bec2; color:#ad313c; }
+:root[data-console-theme=dark] .console-ui .button.danger-outline:not(:disabled) { background:#f3f5f8; border-color:#dfaeb3; color:#ad313c; }
+:root[data-console-theme=dark] .console-ui .button.danger-outline:not(:disabled):hover { background:#f5e6e7; border-color:#cf8e95; color:#91202b; }
+:root[data-console-theme=dark] .console-ui .button.coverage-active:not(:disabled) { background:#dce7fb; border-color:#86a6dc; color:#1d4ed8; font-weight:600; }
+:root[data-console-theme=dark] .console-ui .button.coverage-active:not(:disabled):hover { background:#cedef9; border-color:#6890d2; color:#1742b3; }
 :root[data-console-theme=dark] .console-ui .button:disabled { background:#e0e3e8; border-color:#d5d9e0; color:#919aa8; box-shadow:none; }
 :root[data-console-theme=dark] .console-ui #mailboxRefreshBtn { background:#f0f3f8; border-color:#b9cae7; color:#235bc2; box-shadow:none; }
 :root[data-console-theme=dark] .console-ui #mailboxRefreshBtn:not(:disabled):hover { background:#e4ecfa; border-color:#86a6dc; color:#1b4eaa; }
@@ -52,12 +56,22 @@ body.console-ui .console-theme-toggle { width:32px; padding:6px; flex-shrink:0; 
 :root[data-console-theme=dark] .console-ui :is(td,th) { border-color:#d4d9e1; }
 
 /* Opaque surfaces, including dialogs mounted directly under body. */
-:root[data-console-theme=dark] .console-ui :is(.modal-panel,.modal-content,.action-dialog,.auth-card,.cr-dialog,.em-drawer,.calendar-dialog,.followup-dialog,.material-request-dialog,.em-upload-dialog,.reply-template-dialog,.contact-timing-dialog,.dp-dialog,.dr-confirm,.rr-dialog,.batch-log-drawer,.dropdown-menu,.mc-filter-popover,.mailbox-progress-menu,.console-toast,.preview-drawer,.contact-quick-search-dropdown,.trust-reply-fact-suggest) { background:#e9ebee; color:#273446; border-color:#cbd1da; }
+:root[data-console-theme=dark] .console-ui :is(.modal-panel,.modal-content,.action-dialog,.auth-card,.cr-dialog,.em-drawer,.calendar-dialog,.coverage-dialog,.followup-dialog,.material-request-dialog,.em-upload-dialog,.reply-template-dialog,.contact-timing-dialog,.dp-dialog,.dr-confirm,.rr-dialog,.batch-log-drawer,.dropdown-menu,.mc-filter-popover,.mailbox-progress-menu,.console-toast,.preview-drawer,.contact-quick-search-dropdown,.trust-reply-fact-suggest) { background:#e9ebee; color:#273446; border-color:#cbd1da; }
 :root[data-console-theme=dark] .console-ui :is(.batch-config-editor-actions,.batch-manual-actions-sticky,.rag-prompt-savebar,.followup-actions,.material-request-actions,.em-upload-actions,.reply-template-footer,.dp-dialog-foot) { background:#e9ebee; border-color:#cbd1da; }
-:root[data-console-theme=dark] .console-ui :is(.task-center-card,.task-center-empty,.task-center-detail,.ec-section,.expert-materials,.calendar-root .calendar-panel,.calendar-root .calendar-agenda,.calendar-root .calendar-filter-bar,.calendar-root .calendar-overview,.dr-recheck .rr-panel) { background:#e9ebee; border-color:#d5d9df; }
+:root[data-console-theme=dark] .console-ui :is(.task-center-card,.task-center-empty,.task-center-detail,.ec-section,.expert-materials,.archived-contact-section,.calendar-root .calendar-panel,.calendar-root .calendar-agenda,.calendar-root .calendar-filter-bar,.calendar-root .calendar-overview,.dr-recheck .rr-panel) { background:#e9ebee; border-color:#d5d9df; }
 :root[data-console-theme=dark] .console-ui :is(.cr-meetbody,.calendar-root .calendar-day,.followup-mail-option,.reply-template-paper,.material-request-paper,.em-upload-row) { background:#f3f4f6; border-color:#d5d9df; }
 :root[data-console-theme=dark] .console-ui :is(.calendar-root .calendar-weekday,.calendar-root .calendar-day[data-outside=true],.reply-template-sidebar,.followup-list-pane) { background:#e3e6eb; }
 :root[data-console-theme=dark] .console-ui .calendar-root .calendar-day[data-today=true] { background:#dfe9fc; }
+:root[data-console-theme=dark] .console-ui #view-meeting-calendar :is(.calendar-agenda-card,.calendar-list-card) { background:#f3f4f6; border-color:#d0d6df; }
+:root[data-console-theme=dark] .console-ui #view-meeting-calendar .calendar-agenda-card[data-phase="PAST"] { background:#e7eaef; border-color:#d4dae3; }
+:root[data-console-theme=dark] .console-ui #view-meeting-calendar :is(.calendar-agenda-sub,.calendar-card-link,.calendar-card-note) { background:#e3e6eb; border-color:#cfd5df; }
+:root[data-console-theme=dark] .console-ui #view-meeting-calendar :is(.calendar-pill,.calendar-agenda-toggle) { background:#f3f4f6; border-color:#cbd1da; color:#334155; }
+:root[data-console-theme=dark] .console-ui #view-meeting-calendar .calendar-pill[aria-pressed="true"] { background:#dce7fb; border-color:#9eb9eb; color:#205aca; }
+:root[data-console-theme=dark] .console-ui #view-meeting-calendar :is(.calendar-search-input,.calendar-role-select) { background:#f3f4f6; border-color:#cbd1da; color:#273446; }
+:root[data-console-theme=dark] .console-ui #meetingCalendarDialog .calendar-dialog-expert-bar { background:#e3e6eb; border-color:#cbd1da; }
+:root[data-console-theme=dark] .console-ui .fp-role-inline .fp-role-select { background:transparent; border-color:transparent; color:inherit; }
+:root[data-console-theme=dark] .console-ui .mail-chat .mc-role-select:not(.is-unbound) { background:#e2e8ff; border-color:#b4c3fa; color:#3730a3; }
+:root[data-console-theme=dark] .console-ui .mail-chat .mc-role-select.is-unbound { background:#f3f4f6; border-color:#cbd1da; color:#475569; }
 :root[data-console-theme=dark] .console-ui :is(.console-loading,.trust-reply-busy-overlay,.trust-reply-item-busy-overlay,.tag-editor-loading-overlay,.ai-reply-loading-overlay) { background:rgba(233,235,238,.92); color:#526174; }
 :root[data-console-theme=dark] .console-ui :is(.trust-reply-busy-card,.trust-reply-item-busy-card) { background:#f3f4f6; border-color:#cbd1da; color:#273446; }
 
@@ -77,7 +91,8 @@ body.console-ui .console-theme-toggle { width:32px; padding:6px; flex-shrink:0; 
 :root[data-console-theme=dark] .console-ui #view-mailbox.mc-refined .mail-chat .mc-person-tag { background:#e0e5ec; color:#52647d; }
 :root[data-console-theme=dark] .console-ui #view-mailbox.mc-refined .mail-chat .mailbox-progress-status { color:#4e6d9a; }
 :root[data-console-theme=dark] .console-ui #view-mailbox.mc-refined .mail-chat .mc-filter { color:#5e6b7d; }
-:root[data-console-theme=dark] .console-ui #view-mailbox.mc-refined .mail-chat .mc-filter[aria-pressed=true] { background:#dce7fb; border-color:#b4c9ed; color:#205aca; border-radius:6px; }
+:root[data-console-theme=dark] .console-ui #view-mailbox.mc-refined .mail-chat .mc-filter[aria-pressed=true]:not([data-chip=suspended]) { background:#dce7fb; border-color:#b4c9ed; color:#205aca; border-radius:6px; }
+:root[data-console-theme=dark] .console-ui #view-mailbox.mc-refined .mail-chat .mc-filter[data-chip=suspended][aria-pressed=true] { background:#d8dee7; border-color:#bcc5d3; color:#334155; border-radius:6px; }
 :root[data-console-theme=dark] .console-ui .mc-filter[aria-pressed=true] :is(.mailbox-suspend-count,.mailbox-draft-count) { background:#cbdcf8; color:#205aca; }
 :root[data-console-theme=dark] .console-ui #view-mailbox.mc-refined .mail-chat .mc-pager { border-color:#d5dae2; background:#e9ebee; border-radius:0 0 10px 10px; }
 :root[data-console-theme=dark] .console-ui #view-mailbox.mc-refined .mail-chat .mc-header-meta.mc-inline-info { border-color:#d5dae2; }

@@ -74,7 +74,7 @@
 #view-contacts .fp-material-menu>summary{list-style:none;cursor:pointer}
 #view-contacts .fp-material-menu>summary::-webkit-details-marker{display:none}
 #view-contacts .fp-material-menu[open]>summary{color:var(--primary)}
-#view-contacts .fp-material-menu>#expertMaterialRow{position:absolute;right:0;top:34px;width:360px;max-width:75vw;padding:12px;z-index:50;background:#f5f7fb;backdrop-filter:blur(20px);border:1px solid var(--line);border-radius:var(--radius-sm);box-shadow:var(--shadow-md)}
+#view-contacts .fp-material-menu>#expertMaterialRow{position:absolute;right:0;top:34px;width:360px;max-width:min(360px,calc(100vw - 24px));padding:12px;z-index:50;background:#fff;border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:0 12px 32px rgba(15,23,42,.14)}
 #view-contacts .fp-material-menu .expert-material-tags{flex-wrap:wrap}
 #view-contacts .fp-contact-info .metadata-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 #view-contacts .fp-contact-info .metadata-card.span-all{grid-column:1/-1}
@@ -88,7 +88,7 @@
 #view-contacts .fp-history>.metadata-card>.metadata-card-header{display:none}
 #view-contacts .fp-attachments .metadata-card{padding:12px}
 #fpInvitedQuick{white-space:nowrap}
-@media(max-width:760px){#view-contacts .fp-followup>.metadata-grid{grid-template-columns:1fr}#view-contacts .fp-contact-info .metadata-grid{grid-template-columns:1fr}#view-contacts .expert-profile-header{flex-wrap:wrap}#view-contacts .detail-sub-tab{padding:7px 9px}#view-contacts #manualMailOption{max-width:none}#view-contacts .fp-profile>.ec-nav h3{width:auto}}
+@media(max-width:760px){#view-contacts .fp-followup>.metadata-grid{grid-template-columns:1fr}#view-contacts .fp-contact-info .metadata-grid{grid-template-columns:1fr}#view-contacts .expert-profile-header{flex-wrap:wrap}#view-contacts .detail-sub-tab{padding:7px 9px}#view-contacts #manualMailOption{max-width:none}#view-contacts .fp-profile>.ec-nav h3{width:auto}#view-contacts .fp-material-menu>#expertMaterialRow{position:fixed;left:12px;right:12px;top:auto;bottom:12px;width:auto;max-width:none;max-height:75dvh;overflow:auto}}
 /* Revision 4: identity notes, list summaries, read-only mailbox history. */
 #view-contacts .fp-header-note{margin:0;padding:7px 10px;background:rgba(255,255,255,.65);border:1px solid var(--line);border-radius:var(--radius-sm)}
 #view-contacts .expert-meta{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11px;margin-top:5px}
@@ -196,7 +196,7 @@
     #view-contacts .is-list-collapsed .contact-head-actions{flex:1 1 auto;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;width:auto;min-width:0}
     #view-contacts .is-list-collapsed .contact-head-actions[hidden]{display:none!important}
     #view-contacts .is-list-collapsed #contactHeadMoreRow,#view-contacts .is-list-collapsed #contactHeadMoreRow[hidden]{display:flex!important;order:1;flex:0 1 auto;width:auto;gap:6px;padding-left:8px;border-left:1px solid var(--line)}
-    #view-contacts .is-list-collapsed .contact-head-status-row .contact-head-label{display:none}
+    #view-contacts .is-list-collapsed #contactHeadMoreRow .contact-head-label{display:none}
     #view-contacts .is-list-collapsed .contact-head-status-row select,#view-contacts .is-list-collapsed .contact-head-status-row .button{height:28px;min-height:28px;font-size:12px;width:auto}
     #view-contacts .is-list-collapsed #contactHeadMoreToggle,#view-contacts .is-list-collapsed .contact-head-divider:has(+#contactHeadMoreToggle){display:none}
     #view-contacts .is-list-collapsed .contact-head-main-row{order:2;flex:0 1 auto;width:auto;margin-left:auto;justify-content:flex-end;gap:6px}
@@ -245,6 +245,7 @@
     #view-contacts .is-list-collapsed .cr-meetings .button{white-space:nowrap}
 }
 :root[data-console-theme=dark] #view-contacts .contact-detail-head{background:#e3e6eb;border-bottom-color:#d1d7e0}
+:root[data-console-theme=dark] #view-contacts .fp-material-menu>#expertMaterialRow{background:#e9ebee;border-color:#cbd1da;box-shadow:0 12px 32px rgba(15,23,42,.22)}
 :root[data-console-theme=dark] #view-contacts .is-list-collapsed #contactDetail{background:#e6e9ef}
 :root[data-console-theme=dark] #view-contacts .is-list-collapsed .detail-sub-tabs{border-bottom-color:#d1d7e0}
 :root[data-console-theme=dark] #view-contacts :is(.fp-profile,[data-ec-group="matching"],.cr-meetings){background:#f5f6f8;border-color:#d2d8e2}

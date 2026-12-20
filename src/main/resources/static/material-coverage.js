@@ -12,7 +12,7 @@ window.MaterialCoverage = (() => {
             passport ? "已交护照" : !items.length ? "暂无材料" :
             items.length === 1 && items.includes("CV") ? "仅简历" : "其他材料";
         const details = labels.map(key => (items.includes(key) ? "✓ " : "缺 ") + names[key]).join(" · ");
-        return '<span class="coverage-pill" data-ready="' + passport + '" title="' + details + '">' +
+        return '<span class="coverage-pill" data-ready="' + passport + '" data-empty="' + (!items.length) + '" title="' + details + '">' +
             title + (items.length && core < 4 ? " · 核心 " + core + "/4" : "") + '</span>';
     }
     function set(button, value) {

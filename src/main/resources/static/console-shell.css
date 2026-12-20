@@ -24,6 +24,11 @@ body.console-ui{background:#fff;font-size:13px;color:#273446;overflow:hidden}
 .console-ui #viewSubtitle{font-size:11px;color:#7b8797;margin-top:4px}
 .console-ui .topbar-actions{gap:8px}
 .console-ui .button{min-height:32px;padding:6px 12px;border-radius:6px;border:1px solid #e1e7ef;background:#fff;color:#475569;font-size:12px;box-shadow:none;transition:background .14s,color .14s;transform:none}
+.console-ui .button.small{min-height:26px;height:26px;padding:0 8px;font-size:11px}
+.console-ui .button.coverage-active{color:#1558b0;background:#e3efff;border-color:#9cbeef;font-weight:600}
+.console-ui .button.coverage-active:hover{color:#1558b0;background:#d6e8ff;border-color:#7fb0ec}
+.console-ui .button.danger-outline{color:#c53030;border-color:#f2b8b5;background:#fff}
+.console-ui .button.danger-outline:hover{color:#9b1c1c;border-color:#e58b86;background:#fff5f5}
 .console-ui .button.primary{background:#246aeb;color:#fff;border-color:#246aeb;box-shadow:none}
 .console-ui .button:hover{background:#f0f5fc;box-shadow:none;transform:none}
 .console-ui .button.primary:hover{background:#1c60da}
@@ -46,6 +51,7 @@ body.console-ui{background:#fff;font-size:13px;color:#273446;overflow:hidden}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-experts{border-right:1px solid #e9edf3;overflow:visible}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-list-tools{padding:15px 13px 13px;gap:11px;border-bottom:1px solid #e9edf3;background:#fff}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-search-row input{height:34px;min-height:34px;background:#f8fafc;border:1px solid #e6ebf2;border-radius:6px;font-size:12px;padding:0 10px}
+.console-ui #view-mailbox.mc-refined .mail-chat .mc-search-row .coverage-button{display:inline-block;flex:0 1 auto;height:34px;min-height:34px;max-width:112px;padding:0 8px;line-height:32px;font-size:12px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-icon{height:34px;min-height:34px;min-width:30px;border-color:#e6ebf2;color:#64748b;border-radius:6px;box-shadow:none}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-expert-list{padding:8px;overflow:auto;flex:1;min-height:0}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-person{display:block;position:relative;border:0;border-radius:8px;background:#fff;margin:0 0 5px;padding:0;border-left:3px solid transparent}
@@ -114,14 +120,15 @@ body.console-ui .app-shell,body.console-ui .app-shell:has(#view-meeting-calendar
 .console-ui .button:not(:disabled):hover{border-color:#bdcde5}
 .console-ui :is(button,a,input,select,summary,[contenteditable=true]):focus-visible{outline:2px solid #246aeb;outline-offset:3px}
 .console-ui .view.active{opacity:1;animation:console-enter 180ms var(--console-ease)}
-.console-ui .mc-person-heading{display:block;width:100%;min-width:0}
-.console-ui #view-mailbox.mc-refined .mail-chat .mc-person-main strong{display:block;padding-right:48px}
+.console-ui .mc-person-heading{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding-right:52px}
+.console-ui #view-mailbox.mc-refined .mail-chat .mc-person-main strong{display:block;flex:0 1 auto;min-width:0;padding-right:0}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-person{transition:background-color 160ms ease,border-color 160ms ease}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-person-main>.calendar-summary{display:block}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-filters{gap:5px}
-.console-ui #view-mailbox.mc-refined .mail-chat .mc-filter{border-color:transparent;background:transparent;padding:4px 7px}
-.console-ui #view-mailbox.mc-refined .mail-chat .mc-filter[aria-pressed=true]{background:#eef4ff;color:#246aeb;border-color:#dce7fb}
+.console-ui #view-mailbox.mc-refined .mail-chat .mc-filter:not(.mailbox-tab-primary):not(.mailbox-tab-more-item){border-color:transparent;background:transparent;padding:4px 7px}
+.console-ui #view-mailbox.mc-refined .mail-chat .mc-filter[aria-pressed=true]:not([data-chip=suspended]){background:#eef4ff;color:#246aeb;border-color:#dce7fb}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-filter-popover{background:#fff}
+.console-ui #view-mailbox.mc-refined .mail-chat .mc-filter-popover .mc-filter-fields:has(#mailboxFilterBoundRole) .mc-field:has(#mailboxFilterRecipient){grid-column:1 / -1}
 .console-ui #view-mailbox.mc-refined .mail-chat.mc-delegated-conversation{display:block;height:100%}
 .console-ui #view-mailbox.mc-refined .mail-chat .mc-delegated-host{min-height:0}
 .console-ui .mc-header-main{display:flex;flex-wrap:wrap;align-items:center;gap:10px;width:100%;min-width:0}

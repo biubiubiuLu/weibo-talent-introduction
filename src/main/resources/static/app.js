@@ -9993,11 +9993,13 @@ function renderContactListItems() {
                             <span>${escapeHtml(contact.discoveryEmailCount > 1 ? `${contact.email || "邮箱未知"} · 共 ${contact.discoveryEmailCount} 个邮箱` : (contact.email || "邮箱未知"))}</span>
                         </div>
                     </div>
-                    ${typeof canArchiveExperts === "function" && canArchiveExperts() && contact.contactId
-                        ? `<button type="button" class="button small" data-action="archive-expert" data-id="${Number(contact.contactId)}">删除</button>`
-                        : ""}
-                    ${typeof MaterialCoverage !== "undefined" ? MaterialCoverage.badge(contact.coverage) : ""}
-                    ${badge(status, statusType)}
+                    <div class="expert-row-actions">
+                        ${typeof MaterialCoverage !== "undefined" ? MaterialCoverage.badge(contact.coverage) : ""}
+                        ${badge(status, statusType)}
+                        ${typeof canArchiveExperts === "function" && canArchiveExperts() && contact.contactId
+                            ? `<button type="button" class="button small expert-archive-row-btn" data-action="archive-expert" data-id="${Number(contact.contactId)}" title="删除并归档专家">删除</button>`
+                            : ""}
+                    </div>
                 </div>
                 ${contact.employment || tagsHtml || hIndexBadge || enrichedBadge || bindingText || boundRoleBadge || expertTypeChip ? `
                 <div class="expert-row-sub">
@@ -14652,7 +14654,7 @@ function renderMailItem(mail) {
                 </div>
                 <div class="mail-meta-time">
                     <span>${escapeHtml(formatMailTime(mail))}</span>
-                    ${mail.senderAccountCode ? `<span>${escapeHtml(mail.senderAccountCode)}</span>` : ""}
+                    ${mail.senderAccountCode ? `<span class="mail-meta-account">${escapeHtml(mail.senderAccountCode)}</span>` : ""}
                     ${mail.sendStatus ? badge(mail.sendStatus, mail.sendStatus === "SENT" ? "ok" : "warn") : ""}
                 </div>
             </div>
@@ -14940,16 +14942,27 @@ async function loadContactDetail(contactId, generation) {
         if (typeof unmountExpertMaterialsHosts === "function") unmountExpertMaterialsHosts(host);
         host.classList.remove("detail-empty");
         host.innerHTML = `${backToListBtnHtml()}
-            <div class="detail">
-                <h2>${escapeHtml(contact.expertName || contact.expertEmail)} · 已归档</h2>
-                <p>${escapeHtml(contact.expertEmail)} · #${Number(contact.id)} · ${escapeHtml(contact.orcidId || "")}</p>
-                <p>原绑定发件账号：${escapeHtml(contact.boundSenderAccountCode || "未绑定")}</p>
-                <h3>历史邮件</h3>
-                ${(detail.mails || []).slice().reverse().map(renderMailItem).join("") || "<p>暂无历史邮件</p>"}
-                <h3>历史附件</h3>
-                ${renderMailboxAttachments(detail.attachments || [])}
-                <h3>操作记录</h3>
-                ${(logs.records || []).map(log => `<p>${escapeHtml(log.createdAt || "")} · ${escapeHtml(log.operatorName || "")} · ${escapeHtml(log.actionSummary || "")}</p>`).join("")}
+            <div class="detail archived-contact-detail">
+                <div class="archived-contact-banner">
+                    <div class="archived-contact-banner-title">
+                        <h2>${escapeHtml(contact.expertName || contact.expertEmail)}</h2>
+                        ${badge("已归档", "warn")}
+                    </div>
+                    <p>${escapeHtml(contact.expertEmail)} · #${Number(contact.id)}${contact.orcidId ? ` · ${escapeHtml(contact.orcidId)}` : ""}</p>
+                    <p>原绑定发件账号：${escapeHtml(contact.boundSenderAccountCode || "未绑定")}</p>
+                </div>
+                <section class="archived-contact-section">
+                    <h3>历史邮件</h3>
+                    ${(detail.mails || []).slice().reverse().map(renderMailItem).join("") || '<p class="text-muted">暂无历史邮件</p>'}
+                </section>
+                <section class="archived-contact-section">
+                    <h3>历史附件</h3>
+                    ${renderMailboxAttachments(detail.attachments || [])}
+                </section>
+                <section class="archived-contact-section">
+                    <h3>操作记录</h3>
+                    ${(logs.records || []).map(log => `<p class="archived-contact-log-item">${escapeHtml(log.createdAt || "")} · ${escapeHtml(log.operatorName || "")} · ${escapeHtml(log.actionSummary || "")}</p>`).join("") || '<p class="text-muted">暂无操作记录</p>'}
+                </section>
             </div>`;
         finishContactDetailPresentation(generation);
         return contact;
@@ -15006,7 +15019,7 @@ async function loadContactDetail(contactId, generation) {
             </button>
             <span class="contact-head-divider"></span>`}
             ${typeof canArchiveExperts === "function" && canArchiveExperts()
-                ? `<button type="button" class="button small" data-action="archive-expert" data-id="${Number(contact.id)}">删除专家</button>`
+                ? `<button type="button" class="button small danger-outline" data-action="archive-expert" data-id="${Number(contact.id)}">删除专家</button>`
                 : ""}
             <button type="button" class="button contact-head-more-toggle" id="contactHeadMoreToggle"
                     data-action="toggle-contact-head-more" aria-expanded="${state.contactHeadExpanded === true}">⚙ 更多</button>
@@ -17315,18 +17328,22 @@ async function openExpertArchiveList(beforeId = null) {
     const rows = await api(`/api/expert-contacts/archived${beforeId ? `?beforeId=${beforeId}` : ""}`);
     const labels = { SNAPSHOT: "等待备份画像", DELETE: "等待清理画像", ARCHIVED: "已归档", RESTORE: "恢复处理中" };
     host.innerHTML = rows.map(row => `
-        <div class="metadata-card">
-            <div><strong>${escapeHtml(row.expertName || row.email)}</strong> · #${Number(row.id)}</div>
-            <div>${escapeHtml(row.email)} · ${escapeHtml(row.orcidId)}</div>
-            <div>${escapeHtml(labels[row.phase] || row.phase || "")}${row.failureCode ? ` · ${escapeHtml(row.failureCode === "ADDRESS_OCCUPIED" ? "邮箱已被占用" : "画像同步失败")}` : ""}</div>
-            <div>
+        <div class="metadata-card archive-row-card">
+            <div class="archive-row-head"><strong>${escapeHtml(row.expertName || row.email)}</strong> · #${Number(row.id)}</div>
+            <div class="archive-row-meta">${escapeHtml(row.email)}${row.orcidId ? ` · ${escapeHtml(row.orcidId)}` : ""}</div>
+            <div class="archive-row-status">${escapeHtml(labels[row.phase] || row.phase || "")}${row.failureCode ? ` · ${escapeHtml(row.failureCode === "ADDRESS_OCCUPIED" ? "邮箱已被占用" : "画像同步失败")}` : ""}</div>
+            <div class="archive-row-actions">
                 <button class="button small" data-archive-action="history" data-id="${Number(row.id)}">历史记录</button>
-                ${row.phase === "ARCHIVED" ? `<button class="button small" data-archive-action="restore" data-id="${Number(row.id)}">恢复</button>` : ""}
+                ${row.phase === "ARCHIVED" ? `<button class="button small primary" data-archive-action="restore" data-id="${Number(row.id)}">恢复</button>` : ""}
                 ${row.failureCode ? `<button class="button small" data-archive-action="archive-retry" data-id="${Number(row.id)}">重试同步</button>` : ""}
             </div>
-        </div>`).join("") || "<p>没有已归档专家</p>";
-    if (rows.length === 50) host.insertAdjacentHTML("beforeend", `<button class="button small" data-archive-action="next" data-id="${Number(rows.at(-1).id)}">下一页</button>`);
-    if (beforeId) host.insertAdjacentHTML("beforeend", '<button class="button small" data-archive-action="first">回到首页</button>');
+        </div>`).join("") || '<p class="text-muted">没有已归档专家</p>';
+    if (rows.length === 50 || beforeId) {
+        host.insertAdjacentHTML("beforeend", `<div class="archive-list-pager">
+            ${beforeId ? '<button class="button small" data-archive-action="first">回到首页</button>' : ""}
+            ${rows.length === 50 ? `<button class="button small" data-archive-action="next" data-id="${Number(rows.at(-1).id)}">下一页</button>` : ""}
+        </div>`);
+    }
 }
 
 async function handleExpertArchiveListAction(button) {
