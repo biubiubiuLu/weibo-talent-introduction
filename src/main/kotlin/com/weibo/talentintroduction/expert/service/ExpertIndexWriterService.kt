@@ -831,7 +831,9 @@ class ExpertIndexWriterService(
             // 旧文档没有这两个键 → null（不是合格），不在本方法做任何 ES 写。
             institutionEvidence = text("institutionEvidence"), filterResult = text("filterResult"),
             emailRouting = com.weibo.talentintroduction.expert.domain.EmailRouting.read(
-                objectMapper.valueToTree(source["emailRouting"]), text("email"))
+                objectMapper.valueToTree(source["emailRouting"]), text("email")),
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile.read(
+                source["disciplineProfile"]?.let { objectMapper.valueToTree(it) })
         )
     }
 

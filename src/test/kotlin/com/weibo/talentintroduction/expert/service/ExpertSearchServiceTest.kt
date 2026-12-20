@@ -3248,6 +3248,75 @@ class ExpertSearchServiceTest {
         }
     }
 
+    @Test
+    fun `all three ES layers declare disciplineProfile identically and readers fail closed on malformed fields`() {
+        val expectedSubtypes = mapOf(
+            "primaryFieldId" to "keyword",
+            "primarySubfieldId" to "keyword",
+            "targetFieldShare" to "float",
+            "medicineShare" to "float",
+            "researchSubfieldIds" to "keyword",
+            "arxivPrimaryCategory" to "keyword"
+        )
+        for (name in listOf("orcid_info_raw", "orcid_info_candidate", "orcid_info_application")) {
+            val mapping = mapper.readTree(javaClass.getResourceAsStream("/es/$name.json")!!).path("mappings")
+            val dp = mapping.path("properties").path("disciplineProfile")
+            assertEquals("object", dp.path("type").asText(), "$name disciplineProfile must be object")
+            assertFalse(dp.path("dynamic").asBoolean(true), "$name disciplineProfile must be dynamic=false")
+            val subProps = dp.path("properties")
+            for ((field, type) in expectedSubtypes) {
+                assertEquals(type, subProps.path(field).path("type").asText(), "$name disciplineProfile.$field")
+            }
+        }
+
+        val validMap = mapOf(
+            "primaryFieldId" to "31",
+            "primarySubfieldId" to "3107",
+            "targetFieldShare" to 0.85,
+            "medicineShare" to 0.05,
+            "researchSubfieldIds" to listOf("3107", "3104", "3107"),
+            "arxivPrimaryCategory" to "physics.optics"
+        )
+        val malformedMap = mapOf(
+            "primaryFieldId" to "not-a-number",
+            "primarySubfieldId" to "",
+            "targetFieldShare" to 1.5,
+            "medicineShare" to -0.1,
+            "researchSubfieldIds" to listOf("bad"),
+            "arxivPrimaryCategory" to "   "
+        )
+        val profiles = readProfilesFromSources(
+            ExpertIndexLevel.CANDIDATE,
+            listOf(
+                "doc-missing" to mapOf("orcidId" to "doc-missing", "email" to "a@example.edu"),
+                "doc-valid" to mapOf("orcidId" to "doc-valid", "email" to "b@example.edu", "disciplineProfile" to validMap),
+                "doc-bad" to mapOf("orcidId" to "doc-bad", "email" to "c@example.edu", "disciplineProfile" to malformedMap)
+            )
+        )
+        assertNull(profiles[0].disciplineProfile)
+        assertEquals("31", profiles[1].disciplineProfile?.primaryFieldId)
+        assertEquals("3107", profiles[1].disciplineProfile?.primarySubfieldId)
+        assertEquals(0.85, profiles[1].disciplineProfile?.targetFieldShare)
+        assertEquals(0.05, profiles[1].disciplineProfile?.medicineShare)
+        assertEquals(listOf("3104", "3107"), profiles[1].disciplineProfile?.researchSubfieldIds)
+        assertEquals("physics.optics", profiles[1].disciplineProfile?.arxivPrimaryCategory)
+        assertNull(profiles[2].disciplineProfile)
+
+        val writer = ExpertIndexWriterService(
+            restTemplate,
+            properties,
+            ExpertIndexService(properties, restTemplate, mapper),
+            mapper,
+            Mockito.mock(ExpertPromotionAuditService::class.java),
+            Mockito.mock(com.weibo.talentintroduction.campaign.repository.ExpertContactRepository::class.java)
+        )
+        val fromWriter = writer.discoveryProfile(
+            "doc-valid",
+            mapOf("orcidId" to "doc-valid", "email" to "b@example.edu", "disciplineProfile" to validMap)
+        )
+        assertEquals(profiles[1].disciplineProfile, fromWriter.disciplineProfile)
+    }
+
     private fun withCursorServer(
         respond: (com.sun.net.httpserver.HttpExchange) -> String,
         test: (ExpertSearchService, RestTemplate) -> Unit

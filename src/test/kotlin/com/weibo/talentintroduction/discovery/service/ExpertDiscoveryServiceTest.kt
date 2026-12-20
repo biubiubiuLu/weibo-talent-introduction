@@ -3158,11 +3158,13 @@ class ExpertDiscoveryServiceTest {
         val openAlexCriteria = criteria.copy(sources = listOf("OPENALEX"))
         val oldOpenAlexKey = oldKey("OPENALEX", openAlexCriteria)
         val newOpenAlexKey = DiscoveryCheckpointCodec.sourceKey("OPENALEX", openAlexCriteria)
-        assertEquals(oldOpenAlexKey, newOpenAlexKey)
+        assertNotEquals(oldOpenAlexKey, newOpenAlexKey)
         val oldOpenAlexQueueHash = MessageDigest.getInstance("SHA-256").digest(
             DiscoveryCheckpointCodec.canonicalCriteria(openAlexCriteria).toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        assertEquals(oldOpenAlexQueueHash, service.queueQueryHash("OPENALEX", openAlexCriteria))
+        assertNotEquals(oldOpenAlexQueueHash, service.queueQueryHash("OPENALEX", openAlexCriteria))
+        val crossrefCriteria = criteria.copy(sources = listOf("CROSSREF"))
+        assertEquals(oldKey("CROSSREF", crossrefCriteria), DiscoveryCheckpointCodec.sourceKey("CROSSREF", crossrefCriteria))
 
         val report = mapOf(
             "actualRequests" to actualUris.mapIndexed { index, uri ->
@@ -4087,6 +4089,42 @@ class ExpertDiscoveryServiceTest {
         assertTrue(must.any { existsField(it) == "enrichedAt" }, "backfill must must include exists enrichedAt")
         assertTrue(mustNot.any { existsField(it) == "lastPublicationYear" }, "backfill must_not must include exists lastPublicationYear")
         assertTrue(filters.toString().contains("EMAIL-"), "backfill filter must exclude EMAIL- prefix")
+    }
+
+    @Test
+    fun `enrichExistingExperts DISCIPLINE_PROFILE_BACKFILL scope targets discovery candidates without excluding EMAIL- (Plan 05 I-1)`() {
+        val svc = createService()
+        val openAlex = Mockito.mock(OpenAlexDataSource::class.java)
+        Mockito.doReturn(openAlex).`when`(openAlexProvider).getIfAvailable()
+
+        ScrollExpertsMockHelper.stubCountExperts(expertSearchService, 0L, 0L)
+        ScrollExpertsMockHelper.stubSearchAfterExpertsFiltered(expertSearchService, emptyList())
+
+        val result = svc.enrichExistingExperts(EnrichmentScope.DISCIPLINE_PROFILE_BACKFILL)
+
+        assertEquals(0, result.enriched)
+        assertEquals(0, result.failed)
+        val filters = ScrollExpertsMockHelper.captureNonEmptyCountExpertsFilters(expertSearchService)
+        @Suppress("UNCHECKED_CAST")
+        val bool = filters[0]["bool"] as Map<String, Any>
+        @Suppress("UNCHECKED_CAST")
+        val must = bool["must"] as List<Map<String, Any>>
+        @Suppress("UNCHECKED_CAST")
+        val mustNot = bool["must_not"] as List<Map<String, Any>>
+        fun existsField(clause: Map<String, Any>): String? =
+            (clause["exists"] as? Map<*, *>)?.get("field") as? String
+        assertTrue(
+            must.any { existsField(it) == "identityVerification.status" },
+            "discipline backfill must include exists identityVerification.status"
+        )
+        assertTrue(
+            mustNot.any { existsField(it) == "disciplineProfile.primaryFieldId" },
+            "discipline backfill must_not include exists disciplineProfile.primaryFieldId"
+        )
+        assertFalse(
+            filters.toString().contains("EMAIL-"),
+            "discipline backfill filter MUST NOT exclude EMAIL- discovery keys"
+        )
     }
 
     @Test
@@ -8709,5 +8747,103 @@ class ExpertDiscoveryServiceTest {
                 if ((results.last()["diagnosticIoErrors"] as Int) > 0) DiscoverySampleDecision.IO_ERROR else null)
         }
         SampleCaptureAcceptance.recordApollo("sync", rows)
+    }
+
+    @Test
+    fun `arxiv discovery writes disciplineProfile arxivPrimaryCategory and enrichment merges without dropping it`() {
+        val paper = PaperMetadata(
+            pmcId = null, pmid = null, doi = "arXiv:2601.12345", title = "Silicon photonics modulator",
+            pubYear = 2026, journal = "arXiv",
+            authors = listOf(PaperAuthor("Ada", "Lee", "0000-0002-1825-0097", null, openAlexAuthorId = "A9001")),
+            source = "ARXIV", primaryCategory = "physics.optics"
+        )
+        val arxivSource = Mockito.mock(ArxivDataSource::class.java)
+        Mockito.doReturn("ARXIV").`when`(arxivSource).sourceName
+        Mockito.doReturn("PDF_PARSE").`when`(arxivSource).emailExtractionMethod
+        Mockito.doReturn(10).`when`(arxivSource).maxPapersPerSource
+        Mockito.doReturn(PaperSearchResult(listOf(paper), null, 1)).`when`(arxivSource)
+            .searchPapers(Mockito.any(PaperSearchCriteria::class.java) ?: PaperSearchCriteria())
+        Mockito.doReturn(
+            EmailExtractionOutcome(
+                listOf(
+                    AuthorEmail(
+                        email = "ada.lee@ox.ac.uk", givenNames = "Ada", familyNames = "Lee",
+                        isCorresponding = true, affiliation = "University of Oxford",
+                        orcidId = "0000-0002-1825-0097", openAlexAuthorId = "A9001",
+                        identityEvidence = "PDF_LAYOUT_SHA256:" + "a".repeat(64)
+                    )
+                ),
+                "PDF_PARSE"
+            )
+        ).`when`(arxivSource).extractAuthorEmails(Mockito.any(PaperMetadata::class.java) ?: paper)
+        Mockito.doReturn(arxivSource).`when`(arxivProvider).getIfAvailable()
+        DiscoveryMockHelper.stubValidateEmail(emailValidationService, "ada.lee@ox.ac.uk", EmailValidationResult(3, true))
+        DiscoveryMockHelper.stubEsDedupSearch(restTemplate, 0)
+        DiscoveryMockHelper.stubEligibilityTrue(eligibilityService)
+        val rawDocs = mutableListOf<Map<String, Any?>>()
+        Mockito.doAnswer { invocation ->
+            rawDocs += invocation.getArgument<Map<String, Any?>>(1)
+            true
+        }.`when`(indexWriterService).indexToRaw(Mockito.anyString(), Mockito.anyMap())
+
+        val service = createService()
+        service.discover(PaperSearchCriteria(sources = listOf("ARXIV"), subjectScope = SubjectScopeCatalog.RND_TARGET), "TEST", 77L, false)
+
+        assertEquals(1, rawDocs.size)
+        val writtenDp = rawDocs.single()["disciplineProfile"] as? Map<*, *>
+        assertNotNull(writtenDp)
+        assertEquals("physics.optics", writtenDp!!["arxivPrimaryCategory"])
+
+        // Now enrich the same profile via OpenAlex and verify arxivPrimaryCategory is preserved in merged ES update
+        val oa = Mockito.mock(OpenAlexDataSource::class.java)
+        Mockito.doReturn(oa).`when`(openAlexProvider).getIfAvailable()
+        val oaProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+            primaryFieldId = "31", primarySubfieldId = "3107",
+            targetFieldShare = 0.9, medicineShare = 0.0, researchSubfieldIds = listOf("3107")
+        )
+        Mockito.doReturn(
+            mapOf(
+                "A9001" to EnrichmentOutcome.Success(
+                    AuthorEnrichment(
+                        hIndex = 18, citationCount = 900, worksCount = 45,
+                        topics = listOf("Silicon Photonics"),
+                        disciplineCategory = "STEM", lastPublicationYear = 2026,
+                        researchFieldIds = listOf("31"), disciplineProfile = oaProfile
+                    )
+                )
+            )
+        ).`when`(oa).batchEnrichByAuthorIds(listOf("A9001"), RequestKind.HISTORY_ENRICHMENT)
+
+        val updateBodies = mutableListOf<Map<*, *>>()
+        Mockito.doAnswer { invocation ->
+            val url = invocation.getArgument<String>(0)
+            val method = invocation.getArgument<HttpMethod>(1)
+            if (method == HttpMethod.HEAD) {
+                if (url.contains("orcid_info/_doc/")) ResponseEntity.ok<Void>(null)
+                else throw HttpClientErrorException(HttpStatus.NOT_FOUND)
+            } else {
+                val entity = invocation.getArgument<HttpEntity<*>>(2)
+                updateBodies += entity.body as Map<*, *>
+                ResponseEntity.ok(objectMapper.readTree("""{"result":"updated"}"""))
+            }
+        }.`when`(restTemplate).exchange(
+            Mockito.anyString(), Mockito.any(HttpMethod::class.java), Mockito.any(), Mockito.any(Class::class.java)
+        )
+
+        val existing = com.weibo.talentintroduction.expert.domain.ExpertProfile(
+            esDocId = "EMAIL-ada", orcidId = "EMAIL-ada", email = "ada.lee@ox.ac.uk",
+            givenNames = "Ada", familyNames = "Lee", country = "GB", keyword = null, employment = null,
+            externalIds = """{"openAlexAuthorId":"A9001"}""",
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                arxivPrimaryCategory = "physics.optics"
+            )
+        )
+        val outcomes = service.enrichProfiles(listOf(existing), RequestKind.HISTORY_ENRICHMENT)
+        assertTrue(outcomes["EMAIL-ada"] is ProfileEnrichmentOutcome.Success)
+        val mergedDoc = (updateBodies.single()["doc"] as Map<*, *>)["disciplineProfile"] as Map<*, *>
+        assertEquals("31", mergedDoc["primaryFieldId"])
+        assertEquals("3107", mergedDoc["primarySubfieldId"])
+        assertEquals(0.9, mergedDoc["targetFieldShare"])
+        assertEquals("physics.optics", mergedDoc["arxivPrimaryCategory"])
     }
 }

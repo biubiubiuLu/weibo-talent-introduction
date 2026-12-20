@@ -2,8 +2,8 @@
 id: K-es-dynamic-false
 domain: es-index
 created: 2026-09-24
-last_used: 2026-11-01
-hit_count: 16
+last_used: 2026-12-20
+hit_count: 17
 source: create-p:expert-enrichment-backend
 last_source: create-p:batch-send-status-consistency (03 P-B re-validated)
 ---

@@ -51,10 +51,82 @@ data class ExpertProfile(
      * 旧文档没有这个键 → null，不默认合格。
      */
     val filterResult: String? = null,
-    val emailRouting: EmailRouting? = null
+    val emailRouting: EmailRouting? = null,
+    val disciplineProfile: ExpertDisciplineProfile? = null
 ) {
     val displayName: String
         get() = listOfNotNull(givenNames, familyNames)
             .joinToString(" ")
             .ifBlank { orcidId }
+}
+
+/**
+ * 专家结构化学科权重画像（ES 单顶层对象 `disciplineProfile`，`dynamic: false`）。
+ *
+ * 所有 ES 读入口共用 [read]，缺失或非法值严格 fail-closed 降级为 null；
+ * 不参与身份哈希或核验 `factFingerprint`。
+ */
+data class ExpertDisciplineProfile(
+    val primaryFieldId: String? = null,
+    val primarySubfieldId: String? = null,
+    val targetFieldShare: Double? = null,
+    val medicineShare: Double? = null,
+    val researchSubfieldIds: List<String>? = null,
+    val arxivPrimaryCategory: String? = null
+) {
+    fun toEsMap(): Map<String, Any> = linkedMapOf<String, Any>().apply {
+        primaryFieldId?.takeIf { it.isNotBlank() }?.let { put("primaryFieldId", it) }
+        primarySubfieldId?.takeIf { it.isNotBlank() }?.let { put("primarySubfieldId", it) }
+        targetFieldShare?.takeIf { it.isFinite() && it in 0.0..1.0 }?.let { put("targetFieldShare", it) }
+        medicineShare?.takeIf { it.isFinite() && it in 0.0..1.0 }?.let { put("medicineShare", it) }
+        researchSubfieldIds?.takeIf { it.isNotEmpty() }?.let { put("researchSubfieldIds", it) }
+        arxivPrimaryCategory?.takeIf { it.isNotBlank() }?.let { put("arxivPrimaryCategory", it) }
+    }
+
+    companion object {
+        private val NUMERIC_ID = Regex("[0-9]+")
+
+        private fun normalizeNumericId(raw: String?): String? {
+            val trimmed = raw?.trim()?.takeIf { NUMERIC_ID.matches(it) } ?: return null
+            return trimmed.trimStart('0').ifEmpty { "0" }
+        }
+
+        private fun readShare(node: com.fasterxml.jackson.databind.JsonNode): Double? {
+            if (!node.isNumber) return null
+            val value = node.asDouble()
+            return value.takeIf { it.isFinite() && it in 0.0..1.0 }
+        }
+
+        fun read(node: com.fasterxml.jackson.databind.JsonNode?): ExpertDisciplineProfile? {
+            if (node == null || node.isMissingNode || node.isNull || !node.isObject) return null
+            val primaryFieldId = node.path("primaryFieldId").takeIf { it.isTextual }?.asText()?.let(::normalizeNumericId)
+            val primarySubfieldId = node.path("primarySubfieldId").takeIf { it.isTextual }?.asText()?.let(::normalizeNumericId)
+            val targetFieldShare = readShare(node.path("targetFieldShare"))
+            val medicineShare = readShare(node.path("medicineShare"))
+            val subfieldsNode = node.path("researchSubfieldIds")
+            val researchSubfieldIds = if (subfieldsNode.isArray) {
+                subfieldsNode.mapNotNull { it.takeIf { item -> item.isTextual }?.asText()?.let(::normalizeNumericId) }
+                    .distinct()
+                    .sortedWith(compareBy<String> { it.length }.thenBy { it })
+                    .takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            val arxivPrimaryCategory = node.path("arxivPrimaryCategory").takeIf { it.isTextual }?.asText()?.trim()
+                ?.takeIf { it.isNotEmpty() && it.length <= 64 }
+            if (primaryFieldId == null && primarySubfieldId == null && targetFieldShare == null &&
+                medicineShare == null && researchSubfieldIds == null && arxivPrimaryCategory == null
+            ) {
+                return null
+            }
+            return ExpertDisciplineProfile(
+                primaryFieldId = primaryFieldId,
+                primarySubfieldId = primarySubfieldId,
+                targetFieldShare = targetFieldShare,
+                medicineShare = medicineShare,
+                researchSubfieldIds = researchSubfieldIds,
+                arxivPrimaryCategory = arxivPrimaryCategory
+            )
+        }
+    }
 }

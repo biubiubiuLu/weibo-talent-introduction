@@ -545,4 +545,148 @@ class ExpertClassificationServiceTest {
             "version" to ExpertClassificationService.VERSION,
             "cases" to evidence, "oldJsonReadable" to true))
     }
+
+    @Test
+    fun `rnd-v4 enforces OpenAlex field share physics subfield split clinical tightening arxiv category and verification roles`() {
+        val baseDisc = profile(
+            institution = "Example University",
+            researchFields = "General research",
+            hIndex = 20, worksCount = 40, lastPublicationYear = 2025
+        ).copy(emailSource = "PAPER_FULLTEXT", researchFieldIds = listOf("17", "26", "31"))
+
+        // 1) Retained physics subfields (optics 3107, cond-mat 3104, instrumentation 3105, acoustics 3102)
+        for (sf in listOf("3102", "3104", "3105", "3107")) {
+            val res = service.classify(
+                baseDisc.copy(
+                    disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                        primaryFieldId = "31", primarySubfieldId = sf,
+                        targetFieldShare = 0.85, medicineShare = 0.0, researchSubfieldIds = listOf(sf)
+                    )
+                )
+            )
+            assertEquals(ExpertType.ACADEMIC_RND, res.type, "retained physics subfield $sf must pass")
+        }
+
+        // 2) Excluded physics subfields (3103 astro, 3106 high-energy, 3108 radiation, 3109 stat/nonlinear) with share < 0.35
+        for (sf in listOf("3103", "3106", "3108", "3109")) {
+            val res = service.classify(
+                baseDisc.copy(
+                    disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                        primaryFieldId = "31", primarySubfieldId = sf,
+                        targetFieldShare = 0.20, medicineShare = 0.0, researchSubfieldIds = listOf(sf)
+                    )
+                )
+            )
+            assertEquals(ExpertType.OUT_OF_SCOPE, res.type, "excluded physics subfield $sf must be OUT_OF_SCOPE")
+            assertEquals(listOf("RND_PHYSICS_SUBFIELD_EXCLUDED"), res.negativeEvidence)
+        }
+
+        // Boundary: targetFieldShare == 0.35 passes
+        val boundaryPass = service.classify(
+            baseDisc.copy(
+                disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                    primaryFieldId = "26", primarySubfieldId = "2604",
+                    targetFieldShare = 0.35, medicineShare = 0.0
+                )
+            )
+        )
+        assertEquals(ExpertType.ACADEMIC_RND, boundaryPass.type)
+
+        // 3) Excluded non-target primary fields (math 26, chemistry 16, biochem 13, env 23, social sciences 33) with share < 0.35
+        for (fid in listOf("26", "16", "13", "23", "33", "14", "12", "20", "32")) {
+            val res = service.classify(
+                baseDisc.copy(
+                    disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                        primaryFieldId = fid, targetFieldShare = 0.34, medicineShare = 0.0
+                    )
+                )
+            )
+            assertEquals(ExpertType.OUT_OF_SCOPE, res.type, "primaryFieldId=$fid with 0.34 share must be OUT_OF_SCOPE")
+            assertEquals(listOf("RND_PRIMARY_FIELD_OUTSIDE_TARGET"), res.negativeEvidence)
+        }
+
+        // 4) Clinical primary field (27) cannot be bypassed by medical imaging / implant whitelist when targetFieldShare < 0.35
+        val clinicalRadiologist = baseDisc.copy(
+            researchFields = "Medical Imaging, Radiology",
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                primaryFieldId = "27", primarySubfieldId = "2741",
+                targetFieldShare = 0.15, medicineShare = 0.85
+            )
+        )
+        val clinRes = service.classify(clinicalRadiologist)
+        assertEquals(ExpertType.OUT_OF_SCOPE, clinRes.type)
+        assertEquals(listOf("RND_MEDICAL_PRIMARY_FIELD"), clinRes.negativeEvidence)
+
+        // 5) Healthcare institutionType: strong CS/engineering professor collaborating with hospital is NOT blocked
+        val csWithHospitalCollab = baseDisc.copy(
+            institutionType = "healthcare",
+            researchFields = "Artificial Intelligence, Machine Learning",
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                primaryFieldId = "17", targetFieldShare = 0.85, medicineShare = 0.05
+            )
+        )
+        assertEquals(ExpertType.ACADEMIC_RND, service.classify(csWithHospitalCollab).type)
+
+        // Healthcare institutionType + medicineShare >= 0.20 + targetFieldShare < 0.50 -> blocked
+        val hospitalClinician = baseDisc.copy(
+            institutionType = "healthcare",
+            researchFields = "Medical Imaging, Biomaterials",
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                primaryFieldId = "17", targetFieldShare = 0.40, medicineShare = 0.25
+            )
+        )
+        val hcRes = service.classify(hospitalClinician)
+        assertEquals(ExpertType.OUT_OF_SCOPE, hcRes.type)
+        assertEquals(listOf("HEALTHCARE_CLINICAL_INSTITUTION"), hcRes.negativeEvidence)
+
+        // 6) arXiv primary category fallback when no OpenAlex primaryFieldId
+        val arxivMath = baseDisc.copy(
+            researchFieldIds = null,
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                arxivPrimaryCategory = "math.NA"
+            )
+        )
+        val arxivMathRes = service.classify(arxivMath)
+        assertEquals(ExpertType.OUT_OF_SCOPE, arxivMathRes.type)
+        assertEquals(listOf("RND_ARXIV_CATEGORY_OUTSIDE_TARGET"), arxivMathRes.negativeEvidence)
+
+        val arxivQuant = baseDisc.copy(
+            researchFieldIds = null,
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                arxivPrimaryCategory = "quant-ph"
+            )
+        )
+        assertEquals(ExpertType.OUT_OF_SCOPE, service.classify(arxivQuant).type)
+
+        val arxivAppPh = baseDisc.copy(
+            researchFieldIds = null,
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                arxivPrimaryCategory = "physics.app-ph"
+            )
+        )
+        assertEquals(ExpertType.ACADEMIC_RND, service.classify(arxivAppPh).type)
+
+        // 7) Supplemental verification roles detect clinician even when ES employment is null
+        val clinicianByVerif = service.classify(
+            baseDisc.copy(employment = null, keyword = null),
+            supplementalRoles = listOf("Assistant Professor", "Pathologist")
+        )
+        assertEquals(ExpertType.SERVICE_ONLY, clinicianByVerif.type)
+        assertEquals(listOf("CLINICAL_ROLE"), clinicianByVerif.negativeEvidence)
+
+        val medPhysByVerif = service.classify(
+            baseDisc.copy(employment = null, keyword = null),
+            supplementalRoles = listOf("Head of Medical Physics")
+        )
+        assertEquals(ExpertType.SERVICE_ONLY, medPhysByVerif.type)
+
+        // 8) Non-discovery imported profile is NOT affected by OpenAlex targetFieldShare gate
+        val imported = baseDisc.copy(
+            emailSource = null,
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                primaryFieldId = "26", targetFieldShare = 0.0, medicineShare = 0.0
+            )
+        )
+        assertEquals(ExpertType.ACADEMIC_RND, service.classify(imported).type)
+    }
 }

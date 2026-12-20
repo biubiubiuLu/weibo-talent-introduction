@@ -124,6 +124,30 @@ class CandidateEligibilityServiceTest {
         assertFalse(invalidEmailResult.rejectReasons.contains("MISSING_ORCID"))
     }
 
+    @Test
+    fun `discovery eligibility rejects excluded physics subfield and math while allowing optics`() {
+        val svc = service()
+        val base = expert(nationality = "United States").copy(
+            emailSource = "PAPER_FULLTEXT",
+            lastPublicationYear = 2026,
+            hIndex = 20,
+            worksCount = 30
+        )
+        val hep = base.copy(
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                primaryFieldId = "31", primarySubfieldId = "3106", targetFieldShare = 0.1, medicineShare = 0.0
+            )
+        )
+        assertTrue(svc.evaluateEligibility(hep).rejectReasons.contains("RND_OUT_OF_SCOPE"))
+
+        val optics = base.copy(
+            disciplineProfile = com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+                primaryFieldId = "31", primarySubfieldId = "3107", targetFieldShare = 0.9, medicineShare = 0.0
+            )
+        )
+        assertTrue(svc.evaluateEligibility(optics).eligible)
+    }
+
     private fun expert(
         orcidId: String = "0000-0001",
         email: String = "expert@example.com",

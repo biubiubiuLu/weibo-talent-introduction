@@ -56,7 +56,7 @@ class DiscoveryIdentityRecoveryService(
     /** I-2：触发风险排除的旧学术字段全集（不能只看是否有 researchFields）。 */
     private val academicFieldKeys = listOf(
         "hIndex", "citationCount", "worksCount", "researchFields", "researchFieldIds",
-        "recentWorkTitles", "patentTitles", "disciplineCategory", "enrichedAt"
+        "disciplineProfile", "recentWorkTitles", "patentTitles", "disciplineCategory", "enrichedAt"
     )
 
     /**
@@ -489,6 +489,7 @@ class DiscoveryIdentityRecoveryService(
         val value = source[key] ?: return@any false
         when (value) {
             is Collection<*> -> value.isNotEmpty()
+            is Map<*, *> -> value.isNotEmpty()
             is String -> value.isNotBlank()
             else -> true
         }

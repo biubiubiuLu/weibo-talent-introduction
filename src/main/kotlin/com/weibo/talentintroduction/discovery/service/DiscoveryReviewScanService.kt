@@ -361,7 +361,7 @@ class DiscoveryReviewScanService(
         private val EMAIL_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
         private val SOURCE_FIELDS = listOf(
             "orcidId", "email", "givenNames", "familyNames", "country", "age", "degree", "nationality",
-            "hIndex", "citationCount", "lastPublicationYear", "researchFields", "researchFieldIds",
+            "hIndex", "citationCount", "lastPublicationYear", "researchFields", "researchFieldIds", "disciplineProfile",
             "disciplineCategory", "institution", "institutionType", "emailSource", "externalIds",
             "identityVerification", "institutionEvidence", "filterResult", "tags", "expertClassification", "emailRouting",
             // I-7：研发分类器与 policy 消费的输入字段必须与完整档案一致，缺一个都会让审核投影误判

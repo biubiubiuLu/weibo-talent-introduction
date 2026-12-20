@@ -198,6 +198,14 @@ class ArxivDataSource(
                 continue
             }
 
+            val primaryCategory = (entry.getElementsByTagName("arxiv:primary_category").item(0) as? Element)
+                ?.getAttribute("term")?.trim()?.takeIf { it.isNotEmpty() }
+            if (criteria.keywords.isEmpty() &&
+                SubjectScopeCatalog.isExcludedArxivPrimaryCategory(criteria.subjectScope, primaryCategory)
+            ) {
+                continue
+            }
+
             val authorNodes = entry.getElementsByTagName("author")
             val authors = mutableListOf<PaperAuthor>()
             for (j in 0 until authorNodes.length) {
@@ -223,7 +231,8 @@ class ArxivDataSource(
                 pubYear = pubYear,
                 journal = "arXiv",
                 authors = authors,
-                source = sourceName
+                source = sourceName,
+                primaryCategory = primaryCategory
             ))
         }
 

@@ -97,6 +97,38 @@ class DiscoveryCheckpointCodecTest {
     }
 
     @Test
+    fun `RND_TARGET isolates OPENALEX and keyword-less ARXIV checkpoints without affecting other sources`() {
+        val rndCriteria = criteria.copy(keywords = emptyList(), subjectScope = "RND_TARGET")
+        val canonical = DiscoveryCheckpointCodec.canonicalCriteria(rndCriteria)
+
+        assertEquals(
+            "$canonical;oaSubfieldExcl=v1",
+            DiscoveryCheckpointCodec.sourceCanonicalCriteria("OPENALEX", rndCriteria)
+        )
+        assertEquals(
+            "$canonical;arxivPrimaryFilter=v1",
+            DiscoveryCheckpointCodec.sourceCanonicalCriteria("ARXIV", rndCriteria)
+        )
+        assertTrue(
+            DiscoveryCheckpointCodec.sourceKey("OPENALEX", rndCriteria).length <= DiscoveryCheckpointCodec.MAX_SOURCE_NAME_LENGTH
+        )
+        assertTrue(
+            DiscoveryCheckpointCodec.sourceKey("ARXIV", rndCriteria).length <= DiscoveryCheckpointCodec.MAX_SOURCE_NAME_LENGTH
+        )
+
+        // With explicit keywords, ARXIV does not apply RND_TARGET primary-category filtering.
+        val kwRnd = rndCriteria.copy(keywords = listOf("quantum"))
+        assertEquals(
+            DiscoveryCheckpointCodec.canonicalCriteria(kwRnd),
+            DiscoveryCheckpointCodec.sourceCanonicalCriteria("ARXIV", kwRnd)
+        )
+        // CORE / CROSSREF stay unaffected under RND_TARGET.
+        for (source in listOf("CORE", "CROSSREF", "EUROPE_PMC", "PMC_OA")) {
+            assertEquals(canonical, DiscoveryCheckpointCodec.sourceCanonicalCriteria(source, rndCriteria))
+        }
+    }
+
+    @Test
     fun `envelope round trips ACTIVE with a resume cursor`() {
         val decoded = DiscoveryCheckpointCodec.decode(DiscoveryCheckpointCodec.encode("C7", exhausted = false))
 

@@ -35,6 +35,18 @@
       "lastPublicationYear": { "type": "integer" },
       "researchFields": { "type": "keyword" },
       "researchFieldIds": { "type": "keyword" },
+      "disciplineProfile": {
+        "type": "object",
+        "dynamic": false,
+        "properties": {
+          "primaryFieldId": { "type": "keyword" },
+          "primarySubfieldId": { "type": "keyword" },
+          "targetFieldShare": { "type": "float" },
+          "medicineShare": { "type": "float" },
+          "researchSubfieldIds": { "type": "keyword" },
+          "arxivPrimaryCategory": { "type": "keyword" }
+        }
+      },
       "disciplineCategory": { "type": "keyword" },
       "institution": { "type": "text" },
       "institutionType": { "type": "keyword" },

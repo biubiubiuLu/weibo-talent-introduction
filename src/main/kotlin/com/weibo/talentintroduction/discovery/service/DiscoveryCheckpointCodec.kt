@@ -73,10 +73,21 @@ object DiscoveryCheckpointCodec {
         "src=" + normalizeSet(criteria.sources)
     ).joinToString(CRITERIA_SEPARATOR.toString())
 
-    /** ORCID's corrected wire query cannot inherit an offset from its formerly double-encoded query. */
+    /**
+     * Source-specific query semantics salt so cursor checkpoints and pipeline stream hashes isolate
+     * whenever a source's effective wire query or page-level filter changes.
+     */
     fun sourceCanonicalCriteria(sourceName: String, criteria: PaperSearchCriteria): String {
         val canonical = canonicalCriteria(criteria)
-        return if (sourceName == "ORCID") "$canonical${CRITERIA_SEPARATOR}orcidQueryEncoding=uri-v1" else canonical
+        return when {
+            sourceName == "ORCID" -> "$canonical${CRITERIA_SEPARATOR}orcidQueryEncoding=uri-v1"
+            sourceName == "OPENALEX" && criteria.subjectScope == com.weibo.talentintroduction.discovery.domain.SubjectScopeCatalog.RND_TARGET ->
+                "$canonical${CRITERIA_SEPARATOR}oaSubfieldExcl=v1"
+            sourceName == "ARXIV" && criteria.subjectScope == com.weibo.talentintroduction.discovery.domain.SubjectScopeCatalog.RND_TARGET &&
+                criteria.keywords.isEmpty() ->
+                "$canonical${CRITERIA_SEPARATOR}arxivPrimaryFilter=v1"
+            else -> canonical
+        }
     }
 
     /** I-2: 把检查点写成版本化 envelope。 */

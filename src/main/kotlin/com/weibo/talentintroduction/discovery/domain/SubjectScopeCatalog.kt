@@ -26,10 +26,52 @@ object SubjectScopeCatalog {
     private val RND_TARGET_OPENALEX_FIELD_ID_SET =
         java.util.Collections.unmodifiableSet(RND_TARGET_OPENALEX_FIELD_IDS.toSet())
 
+    /** 非物理核心研发大类：化工(15)/计算机(17)/能源(21)/工程(22)/材料(25)。 */
+    private val RND_TARGET_OPENALEX_CORE_FIELD_IDS =
+        java.util.Collections.unmodifiableSet(setOf("15", "17", "21", "22", "25"))
+
+    /** 物理(31) 下保留的应用工程与光电子/凝聚态子领域：声学(3102)/凝聚态(3104)/仪器(3105)/光学与原子分子(3107)。 */
+    private val RND_TARGET_OPENALEX_RETAINED_PHYSICS_SUBFIELD_IDS =
+        java.util.Collections.unmodifiableSet(setOf("3102", "3104", "3105", "3107"))
+
+    /** 物理(31) 下排除的纯理论/天文/高能/辐射子领域：天文(3103)/核与高能(3106)/辐射(3108)/统计非线性(3109)。 */
+    private val RND_TARGET_OPENALEX_EXCLUDED_PHYSICS_SUBFIELD_IDS = listOf("3103", "3106", "3108", "3109")
+    private val RND_TARGET_OPENALEX_EXCLUDED_PHYSICS_SUBFIELD_ID_SET =
+        java.util.Collections.unmodifiableSet(RND_TARGET_OPENALEX_EXCLUDED_PHYSICS_SUBFIELD_IDS.toSet())
+
     /** 与 OpenAlex 查询片段共用同一六类 field ID；仅供事实判断，不推断缺失证据。 */
     fun targetOpenAlexFieldIds(): Set<String> = RND_TARGET_OPENALEX_FIELD_ID_SET
 
     fun isTargetOpenAlexFieldId(fieldId: String): Boolean = fieldId in RND_TARGET_OPENALEX_FIELD_ID_SET
+
+    fun coreTargetOpenAlexFieldIds(): Set<String> = RND_TARGET_OPENALEX_CORE_FIELD_IDS
+
+    fun retainedPhysicsOpenAlexSubfieldIds(): Set<String> = RND_TARGET_OPENALEX_RETAINED_PHYSICS_SUBFIELD_IDS
+
+    fun excludedPhysicsOpenAlexSubfieldIds(): Set<String> = RND_TARGET_OPENALEX_EXCLUDED_PHYSICS_SUBFIELD_ID_SET
+
+    private val RND_TARGET_ARXIV_EXCLUDED_PRIMARY_PREFIXES = listOf(
+        "math.", "hep-", "astro-ph", "nucl-", "nlin.", "q-bio.", "econ.", "q-fin."
+    )
+
+    private val RND_TARGET_ARXIV_EXCLUDED_PRIMARY_EXACT = setOf(
+        "math", "math-ph", "quant-ph", "gr-qc",
+        "stat.me", "stat.ap", "stat.th",
+        "physics.med-ph", "physics.soc-ph", "physics.ed-ph", "physics.hist-ph",
+        "physics.pop-ph", "physics.bio-ph", "physics.geo-ph", "physics.ao-ph", "physics.space-ph"
+    )
+
+    /**
+     * 判断 arXiv 论文主分类（`<arxiv:primary_category term="..."/>`）是否在目标学科范围之外。
+     * 缺失主分类或未知 scope 返回 false（fail-open，不误杀缺失元数据条目）。
+     */
+    fun isExcludedArxivPrimaryCategory(scope: String?, primaryCategory: String?): Boolean {
+        if (scope != RND_TARGET) return false
+        val normalized = primaryCategory?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+            ?: return false
+        if (normalized in RND_TARGET_ARXIV_EXCLUDED_PRIMARY_EXACT) return true
+        return RND_TARGET_ARXIV_EXCLUDED_PRIMARY_PREFIXES.any { normalized.startsWith(it) }
+    }
 
     /**
      * RND_TARGET 的 arXiv 分类前缀（arXiv 官方分类命名，来源 docs/plans/2026-08-25/04-discovery-subject-scope.md Task 1）：
@@ -66,7 +108,10 @@ object SubjectScopeCatalog {
 
     /** 返回追加到 OpenAlex `buildFilter` `parts` 的片段列表；null 或未知 scope 返回空列表（I4-2）。 */
     fun openAlexFilterParts(scope: String?): List<String> = when (scope) {
-        RND_TARGET -> listOf("primary_topic.field.id:${RND_TARGET_OPENALEX_FIELD_IDS.joinToString("|")}")
+        RND_TARGET -> listOf(
+            "primary_topic.field.id:${RND_TARGET_OPENALEX_FIELD_IDS.joinToString("|")}",
+            "primary_topic.subfield.id:${RND_TARGET_OPENALEX_EXCLUDED_PHYSICS_SUBFIELD_IDS.joinToString("|") { "!$it" }}"
+        )
         else -> emptyList()
     }
 

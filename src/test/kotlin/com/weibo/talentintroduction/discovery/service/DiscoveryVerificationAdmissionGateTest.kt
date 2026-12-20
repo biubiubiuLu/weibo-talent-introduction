@@ -338,4 +338,26 @@ class DiscoveryVerificationAdmissionGateTest {
         f.load(item.copy(evidenceJson = f.mapper.writeValueAsString(VerificationAdmissionEvidence(facts, ruleVersion = 4, resolvedAuthor = tamperedFp))))
         assertFalse(f.policy.evaluate(f.docId, arxivProfile).eligible)
     }
+
+    @Test fun `managed gate blocks clinician identified from verified ORCID or Apollo roles without altering factFingerprint`() {
+        val f = AdmissionGateFixture()
+        val clinicianFacts = listOf(ruleJob("Attending Surgeon"), ruleJob("Professor"))
+        val item = f.item(facts = clinicianFacts)
+        f.load(item)
+
+        val beforeFp = DiscoveryVerificationAdmissionGate.snapshot(f.docId, f.profile, f.basePolicy.currentConfigSnapshot()).factFingerprint
+        val result = f.policy.evaluate(f.docId, f.profile)
+        val afterFp = DiscoveryVerificationAdmissionGate.snapshot(f.docId, f.profile, f.basePolicy.currentConfigSnapshot()).factFingerprint
+
+        assertEquals(beforeFp, afterFp)
+        assertFalse(result.eligible)
+        assertEquals(DiscoveryAdmissionStatus.NEEDS_REVIEW, result.status)
+        assertTrue(result.blockingReasons.any { it.code == "RND_SERVICE_ONLY" }, result.blockingReasons.toString())
+        assertFalse(result.blockingReasons.any { it.code in setOf("FACT_CHANGED", "VERIFICATION_EVIDENCE_INVALID") })
+
+        // Normal engineering professor stays admitted
+        val engItem = f.item(facts = listOf(ruleJob("Professor")))
+        f.load(engItem)
+        assertTrue(f.policy.evaluate(f.docId, f.profile).eligible)
+    }
 }

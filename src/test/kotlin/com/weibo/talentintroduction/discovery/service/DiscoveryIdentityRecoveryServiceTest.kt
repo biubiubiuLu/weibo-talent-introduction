@@ -651,4 +651,17 @@ class DiscoveryIdentityRecoveryServiceTest {
         assertTrue(updateUrls.isEmpty())
         assertNull(docs[key(ExpertIndexLevel.RAW, id)]!!.source["identityVerification"], "来源编号不符不得签出 proof")
     }
+
+    @Test
+    fun `preview blocks recovery when disciplineProfile is present as an existing academic field`() {
+        val email = "legacy.dp@ox.ac.uk"
+        val id = "EMAIL-$email"
+        val src = discoveredSource(email = email, externalIds = mapOf("doi" to "10.1000/test"))
+        src["disciplineProfile"] = mapOf("primaryFieldId" to "22", "targetFieldShare" to 0.9)
+        put(ExpertIndexLevel.RAW, id, src)
+
+        val preview = service.preview(id)
+        assertEquals(RecoveryStatus.NEEDS_MANUAL, preview.status)
+        assertEquals("LEGACY_ACADEMIC_FIELDS", preview.reason)
+    }
 }

@@ -2,14 +2,32 @@ package com.weibo.talentintroduction.expert.service
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.weibo.talentintroduction.campaign.domain.ExpertContact
+import com.weibo.talentintroduction.campaign.repository.ExpertContactRepository
+import com.weibo.talentintroduction.campaign.repository.ExpertEmailAliasRepository
 import com.weibo.talentintroduction.config.AcademicFilterProperties
 import com.weibo.talentintroduction.config.CandidateFilterProperties
 import com.weibo.talentintroduction.config.ExpertClassificationProperties
+import com.weibo.talentintroduction.discovery.domain.AdmissionConfigSnapshot
+import com.weibo.talentintroduction.discovery.domain.AdmissionReason
+import com.weibo.talentintroduction.discovery.domain.AutomaticAdmissionResult
+import com.weibo.talentintroduction.discovery.domain.DiscoveryAdmissionStatus
+import com.weibo.talentintroduction.discovery.domain.VerificationItem
+import com.weibo.talentintroduction.discovery.domain.VerificationMode
+import com.weibo.talentintroduction.discovery.domain.VerificationProjection
+import com.weibo.talentintroduction.discovery.domain.VerificationQualification
+import com.weibo.talentintroduction.discovery.domain.VerificationRoute
+import com.weibo.talentintroduction.discovery.domain.VerificationState
+import com.weibo.talentintroduction.discovery.service.DiscoveryAdmissionPolicy
+import com.weibo.talentintroduction.discovery.service.DiscoveryReviewAdmissionOutcome
 import com.weibo.talentintroduction.discovery.service.DiscoveryReviewCandidateSync
 import com.weibo.talentintroduction.discovery.service.DiscoveryReviewResolvedAdmission
 import com.weibo.talentintroduction.discovery.service.DiscoveryReviewService
+import com.weibo.talentintroduction.discovery.service.DiscoveryVerificationAdmissionGate
+import com.weibo.talentintroduction.discovery.service.VerificationAdmissionContext
 import com.weibo.talentintroduction.expert.domain.DiscoveryIdentity
 import com.weibo.talentintroduction.expert.domain.ExpertClassification
+import com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile
 import com.weibo.talentintroduction.expert.domain.ExpertIndexLevel
 import com.weibo.talentintroduction.expert.domain.ExpertProfile
 import com.weibo.talentintroduction.expert.domain.ExpertType
@@ -718,5 +736,388 @@ class ExpertRevalidationServiceTest {
             anyString(), anySnapshot(), anyClassification(), anyReasons(), eqValue(false)
         )
         verify(review, never()).recordAutomatic(anyString(), anyProfile(), anyEligibility())
+    }
+
+    // ── Plan 05（I-2）：存量学科重验 + CONTACT_PROTECTED 四重硬保护 ──────────
+
+    private fun testConfigSnapshot() = AdmissionConfigSnapshot(
+        requireOrcid = false,
+        requireValidEmail = true,
+        requireDoctoralDegree = false,
+        excludeChineseNationality = true,
+        enableAgeFilter = false,
+        maxAgeExclusive = 55,
+        enableHIndexFilter = false,
+        minHIndex = 5,
+        enableCitationFilter = false,
+        minCitationCount = 100,
+        enableActivityFilter = false,
+        recentYearsThreshold = 5
+    )
+
+    private fun managedVerificationContext(docId: String, profile: ExpertProfile): VerificationAdmissionContext =
+        VerificationAdmissionContext(
+            docId = docId,
+            profile = profile,
+            items = listOf(
+                VerificationItem(
+                    id = 1L,
+                    ownerExecutionId = 10L,
+                    expertDocId = docId,
+                    identityHash = "a".repeat(64),
+                    policyVersion = VerificationMode.ENFORCE.policyVersion,
+                    sourceName = "OpenAlex",
+                    sourceItemKey = "W1",
+                    batchNumber = 1,
+                    snapshotJson = "{}",
+                    factFingerprint = "b".repeat(64),
+                    state = VerificationState.QUEUED,
+                    outcome = null,
+                    qualification = VerificationQualification.NOT_EVALUATED,
+                    route = VerificationRoute.NONE,
+                    apolloEnteredAt = null,
+                    searchCompletedAt = null,
+                    candidateFoundAt = null,
+                    personMatchedAt = null,
+                    apolloPersonId = null,
+                    evidenceJson = null,
+                    reasonsJson = null,
+                    requestCount = 0,
+                    transientAttempts = 0,
+                    generation = 1L,
+                    leaseToken = null,
+                    leaseUntil = null,
+                    nextAttemptAt = null,
+                    admissionRevision = null,
+                    projectionState = VerificationProjection.NOT_REQUIRED,
+                    projectionError = null,
+                    activatedAt = Instant.parse("2026-12-20T00:00:00Z"),
+                    completedAt = null,
+                    createdAt = Instant.parse("2026-12-20T00:00:00Z"),
+                    updatedAt = Instant.parse("2026-12-20T00:00:00Z")
+                )
+            )
+        )
+
+    private fun plan05Service(
+        review: DiscoveryReviewService,
+        policy: DiscoveryAdmissionPolicy,
+        gate: DiscoveryVerificationAdmissionGate,
+        contacts: ExpertContactRepository,
+        aliases: ExpertEmailAliasRepository
+    ): ExpertRevalidationService {
+        val realClassifier = ExpertClassificationService()
+        val realEligibility = CandidateEligibilityService(filterService, emailValidationService, realClassifier)
+        return ExpertRevalidationService(
+            searchService,
+            realEligibility,
+            emailValidationService,
+            writerService,
+            progressStore,
+            filterService,
+            realClassifier,
+            ExpertClassificationProperties(promotionGateEnabled = true),
+            review,
+            policy,
+            gate,
+            contacts,
+            aliases
+        )
+    }
+
+    private fun stubManagedPolicyOutOfScope(
+        policy: DiscoveryAdmissionPolicy,
+        docId: String,
+        profile: ExpertProfile
+    ) {
+        val automatic = AutomaticAdmissionResult(
+            status = DiscoveryAdmissionStatus.NEEDS_REVIEW,
+            blockingReasons = listOf(
+                AdmissionReason(
+                    "RND_OUT_OF_SCOPE", "非研发领域", "expertClassification",
+                    "OUT_OF_SCOPE", "研发领域", "ExpertClassificationService.classify()"
+                )
+            ),
+            hints = emptyList(),
+            policyVersion = VerificationMode.ENFORCE.policyVersion,
+            checkedAt = Instant.parse("2026-12-20T00:00:00Z"),
+            configSnapshot = testConfigSnapshot()
+        )
+        `when`(policy.evaluate(eqValue(docId), eqValue(profile), anyEligibility(), anyVerificationContext()))
+            .thenReturn(automatic)
+    }
+
+    private fun anyVerificationContext(): VerificationAdmissionContext {
+        org.mockito.Mockito.any(VerificationAdmissionContext::class.java)
+        return VerificationAdmissionContext("DOC", validExpert("O", "e@example.org"), emptyList())
+    }
+
+    private fun anyAutomaticResult(): AutomaticAdmissionResult {
+        org.mockito.Mockito.any(AutomaticAdmissionResult::class.java)
+        return AutomaticAdmissionResult(
+            status = DiscoveryAdmissionStatus.NEEDS_REVIEW,
+            blockingReasons = emptyList(),
+            hints = emptyList(),
+            policyVersion = VerificationMode.ENFORCE.policyVersion,
+            checkedAt = Instant.EPOCH,
+            configSnapshot = testConfigSnapshot()
+        )
+    }
+
+    @Test
+    fun `Plan 05 managed OUT_OF_SCOPE uncontacted candidate is demoted and marked NEEDS_REVIEW`() {
+        val docId = "EMAIL-hep-expert"
+        val source = discoveryAdmissionSource()
+        val snapshot = ExpertIndexWriterService.DiscoverySnapshot(source, 5, 1)
+        val profile = validExpert(docId, "researcher@example.org", esDocId = docId).copy(
+            emailSource = "PAPER_FULLTEXT",
+            institution = "University",
+            lastPublicationYear = 2026,
+            disciplineProfile = ExpertDisciplineProfile(
+                primaryFieldId = "31",
+                primarySubfieldId = "3106",
+                targetFieldShare = 0.05
+            )
+        )
+        val review = mock(DiscoveryReviewService::class.java)
+        val policy = mock(DiscoveryAdmissionPolicy::class.java)
+        val gate = mock(DiscoveryVerificationAdmissionGate::class.java)
+        val contacts = mock(ExpertContactRepository::class.java)
+        val aliases = mock(ExpertEmailAliasRepository::class.java)
+
+        `when`(writerService.readDiscoveryDocument(ExpertIndexLevel.RAW, docId)).thenReturn(snapshot)
+        `when`(writerService.discoveryProfile(docId, source)).thenReturn(profile)
+        `when`(review.resolveAdmission(eqValue(docId), eqValue(profile)))
+            .thenReturn(DiscoveryReviewResolvedAdmission(docId, "AUTO_PASSED", true, false, true, false, 1L, null))
+        `when`(emailValidationService.validate("researcher@example.org")).thenReturn(EmailValidationResult(3, true))
+        `when`(gate.findContext(docId, profile)).thenReturn(managedVerificationContext(docId, profile))
+        stubManagedPolicyOutOfScope(policy, docId, profile)
+        `when`(review.recordAutomaticConclusion(eqValue(docId), eqValue(profile), anyAutomaticResult()))
+            .thenReturn(DiscoveryReviewAdmissionOutcome(docId, "NEEDS_REVIEW", false, false, false, 2L, emptyList()))
+        `when`(writerService.reconcileDiscoveryCandidate(
+            eqValue(docId), eqValue(snapshot), anyClassification(), eqValue(listOf("RND_OUT_OF_SCOPE")), eqValue(false)
+        )).thenReturn(true)
+
+        val outcome = plan05Service(review, policy, gate, contacts, aliases).revalidateDiscovery(docId)
+
+        assertEquals(PromotionOutcome.Rejected(listOf("RND_OUT_OF_SCOPE")), outcome)
+        verify(review).recordAutomaticConclusion(eqValue(docId), eqValue(profile), anyAutomaticResult())
+        verify(writerService).reconcileDiscoveryCandidate(
+            eqValue(docId), eqValue(snapshot), anyClassification(), eqValue(listOf("RND_OUT_OF_SCOPE")), eqValue(false)
+        )
+    }
+
+    @Test
+    fun `Plan 05 managed OUT_OF_SCOPE contacted expert by docId is CONTACT_PROTECTED and never demoted`() {
+        val docId = "EMAIL-math-contacted"
+        val source = discoveryAdmissionSource()
+        val snapshot = ExpertIndexWriterService.DiscoverySnapshot(source, 5, 1)
+        val profile = validExpert(docId, "researcher@example.org", esDocId = docId).copy(
+            emailSource = "PAPER_FULLTEXT",
+            institution = "University",
+            lastPublicationYear = 2026,
+            disciplineProfile = ExpertDisciplineProfile(
+                primaryFieldId = "26",
+                targetFieldShare = 0.0
+            )
+        )
+        val review = mock(DiscoveryReviewService::class.java)
+        val policy = mock(DiscoveryAdmissionPolicy::class.java)
+        val gate = mock(DiscoveryVerificationAdmissionGate::class.java)
+        val contacts = mock(ExpertContactRepository::class.java)
+        val aliases = mock(ExpertEmailAliasRepository::class.java)
+
+        `when`(writerService.readDiscoveryDocument(ExpertIndexLevel.RAW, docId)).thenReturn(snapshot)
+        `when`(writerService.discoveryProfile(docId, source)).thenReturn(profile)
+        `when`(contacts.existsByOrcidId(docId)).thenReturn(true)
+        `when`(review.resolveAdmission(eqValue(docId), eqValue(profile)))
+            .thenReturn(DiscoveryReviewResolvedAdmission(docId, "AUTO_PASSED", true, false, true, false, 1L, null))
+        `when`(emailValidationService.validate("researcher@example.org")).thenReturn(EmailValidationResult(3, true))
+        `when`(gate.findContext(docId, profile)).thenReturn(managedVerificationContext(docId, profile))
+        stubManagedPolicyOutOfScope(policy, docId, profile)
+        `when`(writerService.reconcileDiscoveryCandidate(
+            eqValue(docId), eqValue(snapshot), anyClassification(), eqValue(listOf("RND_OUT_OF_SCOPE")), eqValue(true)
+        )).thenReturn(true)
+
+        val outcome = plan05Service(review, policy, gate, contacts, aliases).revalidateDiscovery(docId)
+
+        assertEquals(PromotionOutcome.AlreadyPresent, outcome)
+        verify(review, never()).recordAutomaticConclusion(anyString(), anyProfile(), anyAutomaticResult())
+        verify(writerService).reconcileDiscoveryCandidate(
+            eqValue(docId), eqValue(snapshot), anyClassification(), eqValue(listOf("RND_OUT_OF_SCOPE")), eqValue(true)
+        )
+    }
+
+    @Test
+    fun `Plan 05 managed OUT_OF_SCOPE contacted expert by email alias is CONTACT_PROTECTED and never demoted`() {
+        val docId = "EMAIL-med-alias"
+        val source = discoveryAdmissionSource()
+        val snapshot = ExpertIndexWriterService.DiscoverySnapshot(source, 5, 1)
+        val profile = validExpert(docId, "Researcher@Example.ORG", esDocId = docId).copy(
+            emailSource = "PAPER_FULLTEXT",
+            institution = "General Hospital",
+            lastPublicationYear = 2026,
+            disciplineProfile = ExpertDisciplineProfile(
+                primaryFieldId = "27",
+                targetFieldShare = 0.0
+            )
+        )
+        val review = mock(DiscoveryReviewService::class.java)
+        val policy = mock(DiscoveryAdmissionPolicy::class.java)
+        val gate = mock(DiscoveryVerificationAdmissionGate::class.java)
+        val contacts = mock(ExpertContactRepository::class.java)
+        val aliases = mock(ExpertEmailAliasRepository::class.java)
+
+        `when`(writerService.readDiscoveryDocument(ExpertIndexLevel.RAW, docId)).thenReturn(snapshot)
+        `when`(writerService.discoveryProfile(docId, source)).thenReturn(profile)
+        `when`(aliases.existsByNormalizedEmail("researcher@example.org")).thenReturn(true)
+        `when`(review.resolveAdmission(eqValue(docId), eqValue(profile)))
+            .thenReturn(DiscoveryReviewResolvedAdmission(docId, "AUTO_PASSED", true, false, true, false, 1L, null))
+        `when`(emailValidationService.validate("Researcher@Example.ORG")).thenReturn(EmailValidationResult(3, true))
+        `when`(gate.findContext(docId, profile)).thenReturn(managedVerificationContext(docId, profile))
+        stubManagedPolicyOutOfScope(policy, docId, profile)
+        `when`(writerService.reconcileDiscoveryCandidate(
+            eqValue(docId), eqValue(snapshot), anyClassification(), eqValue(listOf("RND_OUT_OF_SCOPE")), eqValue(true)
+        )).thenReturn(true)
+
+        val outcome = plan05Service(review, policy, gate, contacts, aliases).revalidateDiscovery(docId)
+
+        assertEquals(PromotionOutcome.AlreadyPresent, outcome)
+        verify(review, never()).recordAutomaticConclusion(anyString(), anyProfile(), anyAutomaticResult())
+        verify(writerService).reconcileDiscoveryCandidate(
+            eqValue(docId), eqValue(snapshot), anyClassification(), eqValue(listOf("RND_OUT_OF_SCOPE")), eqValue(true)
+        )
+    }
+
+    @Test
+    fun `Plan 05 managed OUT_OF_SCOPE contacted expert by primary email is CONTACT_PROTECTED`() {
+        val docId = "EMAIL-math-primary-email"
+        val source = discoveryAdmissionSource()
+        val snapshot = ExpertIndexWriterService.DiscoverySnapshot(source, 5, 1)
+        val profile = validExpert(docId, "researcher@example.org", esDocId = docId).copy(
+            emailSource = "PAPER_FULLTEXT",
+            institution = "University",
+            lastPublicationYear = 2026,
+            disciplineProfile = ExpertDisciplineProfile(primaryFieldId = "26", targetFieldShare = 0.0)
+        )
+        val review = mock(DiscoveryReviewService::class.java)
+        val policy = mock(DiscoveryAdmissionPolicy::class.java)
+        val gate = mock(DiscoveryVerificationAdmissionGate::class.java)
+        val contacts = mock(ExpertContactRepository::class.java)
+        val aliases = mock(ExpertEmailAliasRepository::class.java)
+
+        `when`(writerService.readDiscoveryDocument(ExpertIndexLevel.RAW, docId)).thenReturn(snapshot)
+        `when`(writerService.discoveryProfile(docId, source)).thenReturn(profile)
+        `when`(contacts.findFirstByExpertEmailOrderByUpdatedAtDesc("researcher@example.org")).thenReturn(
+            ExpertContact(id = 99L, campaignId = 1L, orcidId = "OTHER-ID", expertEmail = "researcher@example.org", expertName = "Test User")
+        )
+        `when`(review.resolveAdmission(eqValue(docId), eqValue(profile)))
+            .thenReturn(DiscoveryReviewResolvedAdmission(docId, "AUTO_PASSED", true, false, true, false, 1L, null))
+        `when`(emailValidationService.validate("researcher@example.org")).thenReturn(EmailValidationResult(3, true))
+        `when`(gate.findContext(docId, profile)).thenReturn(managedVerificationContext(docId, profile))
+        stubManagedPolicyOutOfScope(policy, docId, profile)
+        `when`(writerService.reconcileDiscoveryCandidate(
+            eqValue(docId), eqValue(snapshot), anyClassification(), eqValue(listOf("RND_OUT_OF_SCOPE")), eqValue(true)
+        )).thenReturn(true)
+
+        val outcome = plan05Service(review, policy, gate, contacts, aliases).revalidateDiscovery(docId)
+
+        assertEquals(PromotionOutcome.AlreadyPresent, outcome)
+        verify(review, never()).recordAutomaticConclusion(anyString(), anyProfile(), anyAutomaticResult())
+    }
+
+    @Test
+    fun `Plan 05 managed OUT_OF_SCOPE APPLICATION expert preserves candidate`() {
+        val docId = "EMAIL-applied-math"
+        val source = discoveryAdmissionSource()
+        val snapshot = ExpertIndexWriterService.DiscoverySnapshot(source, 5, 1)
+        val profile = validExpert(docId, "researcher@example.org", esDocId = docId).copy(
+            emailSource = "PAPER_FULLTEXT",
+            institution = "University",
+            lastPublicationYear = 2026,
+            disciplineProfile = ExpertDisciplineProfile(primaryFieldId = "26", targetFieldShare = 0.0)
+        )
+        val review = mock(DiscoveryReviewService::class.java)
+        val policy = mock(DiscoveryAdmissionPolicy::class.java)
+        val gate = mock(DiscoveryVerificationAdmissionGate::class.java)
+        val contacts = mock(ExpertContactRepository::class.java)
+        val aliases = mock(ExpertEmailAliasRepository::class.java)
+
+        `when`(writerService.documentExistsInIndex(ExpertIndexLevel.APPLICATION, docId)).thenReturn(true)
+        `when`(writerService.readDiscoveryDocument(ExpertIndexLevel.RAW, docId)).thenReturn(snapshot)
+        `when`(writerService.discoveryProfile(docId, source)).thenReturn(profile)
+        `when`(review.resolveAdmission(eqValue(docId), eqValue(profile)))
+            .thenReturn(DiscoveryReviewResolvedAdmission(docId, "AUTO_PASSED", true, false, true, false, 1L, null))
+        `when`(emailValidationService.validate("researcher@example.org")).thenReturn(EmailValidationResult(3, true))
+        `when`(gate.findContext(docId, profile)).thenReturn(managedVerificationContext(docId, profile))
+        stubManagedPolicyOutOfScope(policy, docId, profile)
+        `when`(review.recordAutomaticConclusion(eqValue(docId), eqValue(profile), anyAutomaticResult()))
+            .thenReturn(DiscoveryReviewAdmissionOutcome(docId, "NEEDS_REVIEW", false, false, false, 2L, emptyList()))
+        `when`(writerService.reconcileDiscoveryCandidate(
+            eqValue(docId), eqValue(snapshot), anyClassification(), eqValue(listOf("RND_OUT_OF_SCOPE")), eqValue(true)
+        )).thenReturn(true)
+
+        val outcome = plan05Service(review, policy, gate, contacts, aliases).revalidateDiscovery(docId)
+
+        assertEquals(PromotionOutcome.AlreadyPresent, outcome)
+        verify(writerService).reconcileDiscoveryCandidate(
+            eqValue(docId), eqValue(snapshot), anyClassification(), eqValue(listOf("RND_OUT_OF_SCOPE")), eqValue(true)
+        )
+    }
+
+    @Test
+    fun `Plan 05 retained optics 3107 and condensed matter 3104 candidates remain AlreadyPresent`() {
+        for (subfieldId in listOf("3107", "3104")) {
+            val docId = "EMAIL-phys-$subfieldId"
+            val source = discoveryAdmissionSource()
+            val snapshot = ExpertIndexWriterService.DiscoverySnapshot(source, 5, 1)
+            val profile = validExpert(docId, "researcher@example.org", esDocId = docId).copy(
+                emailSource = "PAPER_FULLTEXT",
+                institution = "University",
+                lastPublicationYear = 2026,
+                disciplineProfile = ExpertDisciplineProfile(
+                    primaryFieldId = "31",
+                    primarySubfieldId = subfieldId,
+                    targetFieldShare = 0.0
+                )
+            )
+            val review = mock(DiscoveryReviewService::class.java)
+            val policy = mock(DiscoveryAdmissionPolicy::class.java)
+            val gate = mock(DiscoveryVerificationAdmissionGate::class.java)
+            val contacts = mock(ExpertContactRepository::class.java)
+            val aliases = mock(ExpertEmailAliasRepository::class.java)
+
+            `when`(writerService.readDiscoveryDocument(ExpertIndexLevel.RAW, docId)).thenReturn(snapshot)
+            `when`(writerService.discoveryProfile(docId, source)).thenReturn(profile)
+            `when`(review.resolveAdmission(eqValue(docId), eqValue(profile)))
+                .thenReturn(DiscoveryReviewResolvedAdmission(docId, "AUTO_PASSED", true, false, true, false, 1L, null))
+            `when`(emailValidationService.validate("researcher@example.org")).thenReturn(EmailValidationResult(3, true))
+            `when`(gate.findContext(docId, profile)).thenReturn(managedVerificationContext(docId, profile))
+            val passedAutomatic = AutomaticAdmissionResult(
+                status = DiscoveryAdmissionStatus.AUTO_PASSED,
+                blockingReasons = emptyList(),
+                hints = emptyList(),
+                policyVersion = VerificationMode.ENFORCE.policyVersion,
+                checkedAt = Instant.parse("2026-12-20T00:00:00Z"),
+                configSnapshot = testConfigSnapshot()
+            )
+            `when`(policy.evaluate(eqValue(docId), eqValue(profile), anyEligibility(), anyVerificationContext()))
+                .thenReturn(passedAutomatic)
+            `when`(review.recordAutomaticConclusion(eqValue(docId), eqValue(profile), anyAutomaticResult()))
+                .thenReturn(DiscoveryReviewAdmissionOutcome(docId, "AUTO_PASSED", true, false, false, 2L, emptyList()))
+            `when`(review.projectApprovedCandidate(eqValue(docId), eqValue(source), eqValue("AUTO_PASSED")))
+                .thenReturn(DiscoveryReviewCandidateSync("ALREADY_PRESENT", true, null))
+
+            val outcome = plan05Service(review, policy, gate, contacts, aliases).revalidateDiscovery(docId)
+
+            assertEquals(
+                PromotionOutcome.AlreadyPresent,
+                outcome,
+                "Retained physics subfield $subfieldId must remain AlreadyPresent"
+            )
+            verify(writerService, never()).reconcileDiscoveryCandidate(
+                eqValue(docId), anySnapshot(), anyClassification(), anyReasons(), eqValue(false)
+            )
+        }
     }
 }

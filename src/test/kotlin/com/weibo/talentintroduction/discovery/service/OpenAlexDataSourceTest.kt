@@ -337,7 +337,8 @@ class OpenAlexDataSourceTest {
 
         assertEquals(
             "https://api.openalex.org/works?filter=is_oa:true,publication_year:2022-2025," +
-                "authorships.institutions.country_code:!CN,primary_topic.field.id:22|31|17|25|21|15" +
+                "authorships.institutions.country_code:!CN,primary_topic.field.id:22|31|17|25|21|15," +
+                "primary_topic.subfield.id:!3103|!3106|!3108|!3109" +
                 "&per_page=100&cursor=*",
             urlCaptor.single()
         )
@@ -2359,5 +2360,50 @@ class OpenAlexDataSourceTest {
         assertEquals("https://api.openalex.org/works/doi:10.48550/arXiv.2610.21084?mailto=ops@example.com", urlCaptor.value)
         assertNotNull(lookup)
         assertEquals("10.48550/arxiv.2610.21084", lookup!!.paper.doi)
+    }
+
+    @Test
+    fun `parseAuthorBase computes disciplineProfile field shares and physics subfield retention`() {
+        // 1) Mathematics dominant (90% math + 10% CS) -> targetFieldShare = 0.1
+        stubAuthorEnrichment("""{"topics":[
+          {"count":45,"display_name":"PDE","field":{"id":"https://openalex.org/fields/26"},"subfield":{"id":"https://openalex.org/subfields/2604"}},
+          {"count":5,"display_name":"ML","field":{"id":"https://openalex.org/fields/17"},"subfield":{"id":"https://openalex.org/subfields/1702"}}
+        ]}""")
+        val mathDp = dataSource.enrichAuthor("A1")!!.disciplineProfile!!
+        assertEquals("26", mathDp.primaryFieldId)
+        assertEquals("2604", mathDp.primarySubfieldId)
+        assertEquals(0.1, mathDp.targetFieldShare)
+        assertEquals(0.0, mathDp.medicineShare)
+        assertEquals(listOf("1702", "2604"), mathDp.researchSubfieldIds)
+
+        // 2) Retained physics subfields (optics 3107 + cond-mat 3104) -> targetFieldShare = 1.0
+        stubAuthorEnrichment("""{"topics":[
+          {"count":70,"display_name":"Optics","field":{"id":"https://openalex.org/fields/31"},"subfield":{"id":"https://openalex.org/subfields/3107"}},
+          {"count":30,"display_name":"CondMat","field":{"id":"https://openalex.org/fields/31"},"subfield":{"id":"https://openalex.org/subfields/3104"}}
+        ]}""")
+        val opticsDp = dataSource.enrichAuthor("A2")!!.disciplineProfile!!
+        assertEquals("31", opticsDp.primaryFieldId)
+        assertEquals("3107", opticsDp.primarySubfieldId)
+        assertEquals(1.0, opticsDp.targetFieldShare)
+
+        // 3) Excluded physics subfield (high-energy 3106 80% + CS 17 20%) -> targetFieldShare = 0.2
+        stubAuthorEnrichment("""{"topics":[
+          {"count":80,"display_name":"HEP","field":{"id":"https://openalex.org/fields/31"},"subfield":{"id":"https://openalex.org/subfields/3106"}},
+          {"count":20,"display_name":"CS","field":{"id":"https://openalex.org/fields/17"},"subfield":{"id":"https://openalex.org/subfields/1702"}}
+        ]}""")
+        val hepDp = dataSource.enrichAuthor("A3")!!.disciplineProfile!!
+        assertEquals("31", hepDp.primaryFieldId)
+        assertEquals("3106", hepDp.primarySubfieldId)
+        assertEquals(0.2, hepDp.targetFieldShare)
+
+        // 4) Clinical medicine dominant (60% Medicine 27 + 40% CS 17)
+        stubAuthorEnrichment("""{"topics":[
+          {"count":60,"display_name":"Oncology","field":{"id":"https://openalex.org/fields/27"},"subfield":{"id":"https://openalex.org/subfields/2730"}},
+          {"count":40,"display_name":"CV","field":{"id":"https://openalex.org/fields/17"},"subfield":{"id":"https://openalex.org/subfields/1707"}}
+        ]}""")
+        val medDp = dataSource.enrichAuthor("A4")!!.disciplineProfile!!
+        assertEquals("27", medDp.primaryFieldId)
+        assertEquals(0.6, medDp.medicineShare)
+        assertEquals(0.4, medDp.targetFieldShare)
     }
 }

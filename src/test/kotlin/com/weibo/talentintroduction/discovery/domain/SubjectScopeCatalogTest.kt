@@ -47,28 +47,63 @@ class SubjectScopeCatalogTest {
     }
 
     @Test
-    fun `openAlexFilterParts RND_TARGET is the single locked field fragment`() {
-        // 六个 OpenAlex field id（取数日期 2026-08-25，来源 docs/plans/2026-08-25/00-research-checkpoints.md 的 CP-3）
-        // 逐字锚定，防止日后改数字时无人察觉。
+    fun `openAlexFilterParts RND_TARGET locks fields and excluded physics subfields`() {
         assertEquals(
-            listOf("primary_topic.field.id:22|31|17|25|21|15"),
+            listOf(
+                "primary_topic.field.id:22|31|17|25|21|15",
+                "primary_topic.subfield.id:!3103|!3106|!3108|!3109"
+            ),
             SubjectScopeCatalog.openAlexFilterParts(SubjectScopeCatalog.RND_TARGET)
         )
     }
 
     @Test
-    fun `target field IDs reuse exactly the six queried OpenAlex fields`() {
+    fun `target field IDs and physics subfield partition are consistent and immutable`() {
         val ids = SubjectScopeCatalog.targetOpenAlexFieldIds()
         org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException::class.java) {
             (ids as MutableSet<String>).add("99")
         }
         assertEquals(setOf("15", "17", "21", "22", "25", "31"), ids)
-        assertEquals(
-            listOf("primary_topic.field.id:22|31|17|25|21|15"),
-            SubjectScopeCatalog.openAlexFilterParts(SubjectScopeCatalog.RND_TARGET)
+        assertEquals(setOf("15", "17", "21", "22", "25"), SubjectScopeCatalog.coreTargetOpenAlexFieldIds())
+        assertEquals(setOf("3102", "3104", "3105", "3107"), SubjectScopeCatalog.retainedPhysicsOpenAlexSubfieldIds())
+        assertEquals(setOf("3103", "3106", "3108", "3109"), SubjectScopeCatalog.excludedPhysicsOpenAlexSubfieldIds())
+        assertTrue(
+            SubjectScopeCatalog.retainedPhysicsOpenAlexSubfieldIds()
+                .intersect(SubjectScopeCatalog.excludedPhysicsOpenAlexSubfieldIds()).isEmpty()
         )
         assertTrue(ids.all(SubjectScopeCatalog::isTargetOpenAlexFieldId))
         assertTrue(listOf("16", "32", "", "engineering").none(SubjectScopeCatalog::isTargetOpenAlexFieldId))
+    }
+
+    @Test
+    fun `isExcludedArxivPrimaryCategory excludes math quant-ph high-energy astro medical physics and retains optics cond-mat applied physics`() {
+        val excluded = listOf(
+            "math.OC", "math.NA", "math", "math-ph", "quant-ph",
+            "hep-ph", "hep-th", "astro-ph.CO", "gr-qc", "nucl-th",
+            "nlin.CD", "q-bio.NC", "econ.EM", "q-fin.PR",
+            "stat.ME", "stat.AP", "stat.TH",
+            "physics.med-ph", "physics.soc-ph", "physics.ao-ph", "physics.geo-ph"
+        )
+        val retained = listOf(
+            "cs.LG", "cs.AI", "eess.SY", "cond-mat.mtrl-sci", "cond-mat.mes-hall",
+            "physics.optics", "physics.app-ph", "physics.flu-dyn", "physics.ins-det", "stat.ML", null, ""
+        )
+        for (cat in excluded) {
+            assertTrue(
+                SubjectScopeCatalog.isExcludedArxivPrimaryCategory(SubjectScopeCatalog.RND_TARGET, cat),
+                "expected excluded under RND_TARGET: $cat"
+            )
+            org.junit.jupiter.api.Assertions.assertFalse(
+                SubjectScopeCatalog.isExcludedArxivPrimaryCategory(null, cat),
+                "null scope must not exclude: $cat"
+            )
+        }
+        for (cat in retained) {
+            org.junit.jupiter.api.Assertions.assertFalse(
+                SubjectScopeCatalog.isExcludedArxivPrimaryCategory(SubjectScopeCatalog.RND_TARGET, cat),
+                "expected retained under RND_TARGET: $cat"
+            )
+        }
     }
 
     @Test

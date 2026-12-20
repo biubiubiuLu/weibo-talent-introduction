@@ -1,9 +1,13 @@
 package com.weibo.talentintroduction.expert.service
 
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.weibo.talentintroduction.campaign.repository.ExpertContactRepository
+import com.weibo.talentintroduction.campaign.repository.ExpertEmailAliasRepository
 import com.weibo.talentintroduction.config.ExpertClassificationProperties
 import com.weibo.talentintroduction.discovery.domain.DiscoveryReviewDecision
 import com.weibo.talentintroduction.discovery.service.DiscoveryAdmissionPolicy
 import com.weibo.talentintroduction.discovery.service.DiscoveryReviewService
+import com.weibo.talentintroduction.discovery.service.normalizeOrcid
 import com.weibo.talentintroduction.expert.domain.DiscoveryIdentity
 import com.weibo.talentintroduction.expert.domain.EligibilityResult
 import com.weibo.talentintroduction.expert.domain.ExpertClassification
@@ -39,9 +43,16 @@ class ExpertRevalidationService(
      * 生产恒由 Spring 注入 —— 复用同身份旧自动准入之前必须先形成**当前** policy 结论。
      */
     private val admissionPolicy: com.weibo.talentintroduction.discovery.service.DiscoveryAdmissionPolicy? = null,
-    private val verificationGate: com.weibo.talentintroduction.discovery.service.DiscoveryVerificationAdmissionGate? = null
+    private val verificationGate: com.weibo.talentintroduction.discovery.service.DiscoveryVerificationAdmissionGate? = null,
+    /**
+     * Plan 05（I-2）：已建联硬保护依赖。为空时（历史单测）按未建联处理；生产恒由 Spring 注入，
+     * 与 `DiscoveryVerificationCommitService.contacted(...)` 共用同一保护口径。
+     */
+    private val expertContactRepository: ExpertContactRepository? = null,
+    private val expertEmailAliasRepository: ExpertEmailAliasRepository? = null
 ) {
     private val log = LoggerFactory.getLogger(ExpertRevalidationService::class.java)
+    private val contactMapper = jacksonObjectMapper()
 
     fun revalidateCandidates(): RevalidationResult {
         val stats = RevalidationStats()
@@ -347,6 +358,8 @@ class ExpertRevalidationService(
             val snapshot = expertIndexWriterService.readDiscoveryDocument(ExpertIndexLevel.RAW, docId)
                 ?: return PromotionOutcome.RawMissing
             val profile = expertIndexWriterService.discoveryProfile(docId, snapshot.source)
+            val contactProtected = isContactProtected(docId, profile)
+            val preserveCandidate = applied || contactProtected
 
             // I-3：先读当前准入结论。有效人工批准（含历史认可）跳过基础重新拒绝，且不按基础失败删候选；
             // 人工暂缓/拒绝不自动晋升。身份变化（decision == null）按无有效批准处理。
@@ -371,6 +384,12 @@ class ExpertRevalidationService(
                 val automatic = requireNotNull(currentPolicy) { "Managed verification requires admission policy" }
                 val independentEmailReasons = hardBlockingReasons(profile, eligibility).filter { it.startsWith("EMAIL:") }
                 val managedReasons = automatic.blockingReasons.map { it.code } + independentEmailReasons
+                if (managedReasons.isNotEmpty() && contactProtected) {
+                    if (!expertIndexWriterService.reconcileDiscoveryCandidate(
+                            docId, snapshot, expertClassificationService.classify(profile), managedReasons, preserveApplication = true
+                        )) return PromotionOutcome.WriteFailed
+                    return PromotionOutcome.AlreadyPresent
+                }
                 val managedAutomatic = if (independentEmailReasons.isEmpty()) automatic else automatic.copy(
                     status = com.weibo.talentintroduction.discovery.domain.DiscoveryAdmissionStatus.NEEDS_REVIEW,
                     blockingReasons = automatic.blockingReasons + independentEmailReasons.map {
@@ -392,22 +411,24 @@ class ExpertRevalidationService(
                     return projectAdmission(review, docId, snapshot.source, current.decision!!)
                 }
                 if (!expertIndexWriterService.reconcileDiscoveryCandidate(
-                        docId, snapshot, expertClassificationService.classify(profile), managedReasons, preserveApplication = applied
+                        docId, snapshot, expertClassificationService.classify(profile), managedReasons, preserveApplication = preserveCandidate
                     )) return PromotionOutcome.WriteFailed
-                return if (applied) PromotionOutcome.AlreadyPresent else PromotionOutcome.Rejected(managedReasons)
+                return if (preserveCandidate) PromotionOutcome.AlreadyPresent else PromotionOutcome.Rejected(managedReasons)
             }
             val reasons = hardBlockingReasons(profile, eligibility)
             // Nonmanaged/AUDIT retains the historical reconciliation path.
             if (reasons.isEmpty() && currentPolicy != null && currentPolicy.blockingReasons.isNotEmpty()) {
-                review?.recordAutomatic(docId, profile, eligibility)
+                if (!contactProtected) {
+                    review?.recordAutomatic(docId, profile, eligibility)
+                }
                 val policyCodes = currentPolicy.blockingReasons.map { it.code }
-                val candidateBefore = if (applied) null
+                val candidateBefore = if (preserveCandidate) null
                     else expertIndexWriterService.readDiscoveryDocument(ExpertIndexLevel.CANDIDATE, docId)
                 val classification = expertClassificationService.classify(profile)
                 if (!expertIndexWriterService.reconcileDiscoveryCandidate(
-                        docId, snapshot, classification, policyCodes, preserveApplication = applied
+                        docId, snapshot, classification, policyCodes, preserveApplication = preserveCandidate
                     )) return PromotionOutcome.WriteFailed
-                return if (applied || candidateBefore != null) PromotionOutcome.AlreadyPresent
+                return if (preserveCandidate || candidateBefore != null) PromotionOutcome.AlreadyPresent
                 else PromotionOutcome.Rejected(policyCodes)
             }
             if (reasons.isEmpty() && review != null && admission != null && admission.admitted &&
@@ -416,15 +437,17 @@ class ExpertRevalidationService(
                 // 有效自动准入：复用同一条共享候选投影，缺资料不再回撤（不再走 reconcile 删除候选）。
                 return projectAdmission(review, docId, snapshot.source, admission.decision)
             }
-            val candidateBefore = if (applied) null
+            val candidateBefore = if (preserveCandidate) null
                 else expertIndexWriterService.readDiscoveryDocument(ExpertIndexLevel.CANDIDATE, docId)
             val classification = expertClassificationService.classify(profile)
             if (!expertIndexWriterService.reconcileDiscoveryCandidate(
-                    docId, snapshot, classification, reasons, preserveApplication = applied
+                    docId, snapshot, classification, reasons, preserveApplication = preserveCandidate
                 )) return PromotionOutcome.WriteFailed
             // I-1：补全/重验后刷新自动结论（同身份人工决定不被覆盖；身份变化生成新自动结论）。
-            discoveryReviewService?.recordAutomatic(docId, profile, eligibility)
-            if (applied) PromotionOutcome.AlreadyPresent
+            if (!(contactProtected && reasons.isNotEmpty())) {
+                discoveryReviewService?.recordAutomatic(docId, profile, eligibility)
+            }
+            if (preserveCandidate) PromotionOutcome.AlreadyPresent
             else if (reasons.isNotEmpty()) PromotionOutcome.Rejected(reasons)
             else if (candidateBefore != null) PromotionOutcome.AlreadyPresent
             else PromotionOutcome.Promoted
@@ -432,6 +455,37 @@ class ExpertRevalidationService(
             log.warn("Discovery revalidation failed for {}: {}", docId, e.message)
             PromotionOutcome.WriteFailed
         }
+    }
+
+    /**
+     * Plan 05（I-2）：已建联硬保护 —— 与 `DiscoveryVerificationCommitService.contacted(...)` 保持一致，
+     * 命中 `expert_contact`（docId / orcidId / 绑定 ORCID / 归一化主邮箱）或 `expert_email_alias` 时视为受保护，
+     * 绝不撤候选、绝不覆盖既有准入结论。
+     */
+    private fun isContactProtected(docId: String, profile: ExpertProfile): Boolean {
+        val contacts = expertContactRepository
+        val aliases = expertEmailAliasRepository
+        if (contacts == null && aliases == null) return false
+
+        if (contacts != null) {
+            val externalOrcid = profile.externalIds?.let { runCatching { contactMapper.readTree(it) }.getOrNull() }
+                ?.path("orcid")?.takeIf { it.isTextual }?.asText()?.let(::normalizeOrcid)
+            val proofOrcid = normalizeOrcid(profile.identityVerification?.orcid)
+            val idCandidates = linkedSetOf<String>().apply {
+                docId.trim().takeIf { it.isNotEmpty() }?.let(::add)
+                profile.orcidId.trim().takeIf { it.isNotEmpty() }?.let(::add)
+                proofOrcid?.let(::add)
+                externalOrcid?.let(::add)
+            }
+            if (idCandidates.any { contacts.existsByOrcidId(it) }) return true
+        }
+
+        val normalizedEmail = DiscoveryIdentity.normalizedEmail(profile.email)
+        if (normalizedEmail.isNotEmpty()) {
+            if (contacts?.findFirstByExpertEmailOrderByUpdatedAtDesc(normalizedEmail) != null) return true
+            if (aliases?.existsByNormalizedEmail(normalizedEmail) == true) return true
+        }
+        return false
     }
 
     /**

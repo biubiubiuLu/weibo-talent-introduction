@@ -150,8 +150,8 @@ class RetainedPaperIdentityService(private val archive: DiscoveryPaperArchiveSer
                     (listOf(docId) + orcids).any(contacts::existsByOrcidId) || contacts.findFirstByExpertEmailOrderByUpdatedAtDesc(email) != null ||
                         aliases.findContactByEmailOrAlias(email) != null -> "PROTECTED" to "CONTACT_PRESENT"
                     writer.findDiscoveryHitsByEmail(email).map { it.docId }.distinct() != listOf(docId) -> "CONFLICT" to "EMAIL_NOT_UNIQUE"
-                    requireIdentityRepair && sources.any { source -> listOf("hIndex", "citationCount", "worksCount", "researchFields", "researchFieldIds", "recentWorkTitles", "patentTitles", "disciplineCategory", "enrichedAt").any {
-                        when (val value = source[it]) { null -> false; is Collection<*> -> value.isNotEmpty(); is String -> value.isNotBlank(); else -> true }
+                    requireIdentityRepair && sources.any { source -> listOf("hIndex", "citationCount", "worksCount", "researchFields", "researchFieldIds", "disciplineProfile", "recentWorkTitles", "patentTitles", "disciplineCategory", "enrichedAt").any {
+                        when (val value = source[it]) { null -> false; is Collection<*> -> value.isNotEmpty(); is Map<*, *> -> value.isNotEmpty(); is String -> value.isNotBlank(); else -> true }
                     } } -> "PROTECTED" to "LEGACY_ACADEMIC_FIELDS"
                     listOf("orcid", "openAlexAuthorId").any { key -> (sources.flatMap { source ->
                         val proof = source["identityVerification"]?.let { mapper.convertValue(it, IdentityVerification::class.java) }

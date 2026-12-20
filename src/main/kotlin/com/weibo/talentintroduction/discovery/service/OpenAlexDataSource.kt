@@ -779,6 +779,7 @@ class OpenAlexDataSource(
                 ?.trimStart('0')?.ifEmpty { "0" }
         }?.takeIf { ids -> ids.all { it != null } }
             ?.filterNotNull()?.distinct()?.sortedWith(compareBy<String> { it.length }.thenBy { it })
+        val disciplineProfile = parseDisciplineProfile(topicsNode, topTopics)
         val disciplineCategory = resolveDisciplineCategory(topicsNode)
         // I5a-2/I5a-7: 取 last_known_institutions 第一项的 type（与 works 路径的署名机构不同源）；
         // I5a-3: 数组为空、无 type 键、type 为空串均产出 null。
@@ -798,7 +799,70 @@ class OpenAlexDataSource(
             disciplineCategory = disciplineCategory,
             institutionType = institutionType,
             lastPublicationYear = lastPublicationYear,
-            researchFieldIds = researchFieldIds
+            researchFieldIds = researchFieldIds,
+            disciplineProfile = disciplineProfile
+        )
+    }
+
+    private fun parseDisciplineProfile(
+        topicsNode: JsonNode?,
+        topTopics: List<JsonNode>?
+    ): com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile? {
+        if (topicsNode == null || !topicsNode.isArray) return null
+        val fieldCounts = linkedMapOf<String, Int>()
+        val subfieldCounts = linkedMapOf<String, Int>()
+        var totalCount = 0
+        var targetCount = 0
+        var medicineCount = 0
+        val coreFields = SubjectScopeCatalog.coreTargetOpenAlexFieldIds()
+        val retainedPhysicsSubfields = SubjectScopeCatalog.retainedPhysicsOpenAlexSubfieldIds()
+
+        for (topic in topicsNode) {
+            val count = topic.path("count").asInt(0)
+            if (count <= 0) continue
+            val fieldRaw = topic.path("field").path("id").takeIf { it.isTextual }?.asText()
+            val fieldId = fieldRaw?.let { FIELD_ID_PATTERN.matchEntire(it)?.groupValues?.get(1) }
+                ?.trimStart('0')?.ifEmpty { "0" }
+            val subfieldRaw = topic.path("subfield").path("id").takeIf { it.isTextual }?.asText()
+            val subfieldId = subfieldRaw?.let { SUBFIELD_ID_PATTERN.matchEntire(it)?.groupValues?.get(1) }
+                ?.trimStart('0')?.ifEmpty { "0" }
+            if (fieldId == null && subfieldId == null) continue
+            totalCount += count
+            if (fieldId != null) {
+                fieldCounts[fieldId] = (fieldCounts[fieldId] ?: 0) + count
+                if (fieldId in CLINICAL_MEDICINE_OPENALEX_FIELD_IDS) {
+                    medicineCount += count
+                }
+            }
+            if (subfieldId != null) {
+                subfieldCounts[subfieldId] = (subfieldCounts[subfieldId] ?: 0) + count
+            }
+            val inTarget = (fieldId != null && fieldId in coreFields) ||
+                (subfieldId != null && subfieldId in retainedPhysicsSubfields)
+            if (inTarget) {
+                targetCount += count
+            }
+        }
+        if (totalCount <= 0) return null
+
+        val idComparator = compareBy<Map.Entry<String, Int>>({ -it.value }, { it.key.length }, { it.key })
+        val primaryFieldId = fieldCounts.entries.sortedWith(idComparator).firstOrNull()?.key
+        val primarySubfieldId = subfieldCounts.entries.sortedWith(idComparator).firstOrNull()?.key
+        val researchSubfieldIds = topTopics.orEmpty().mapNotNull { topic ->
+            val raw = topic.path("subfield").path("id").takeIf { it.isTextual }?.asText()
+            raw?.let { SUBFIELD_ID_PATTERN.matchEntire(it)?.groupValues?.get(1) }
+                ?.trimStart('0')?.ifEmpty { "0" }
+        }.distinct().sortedWith(compareBy<String> { it.length }.thenBy { it }).takeIf { it.isNotEmpty() }
+
+        fun round4(numerator: Int, denominator: Int): Double =
+            kotlin.math.round((numerator.toDouble() / denominator.toDouble()) * 10_000.0) / 10_000.0
+
+        return com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+            primaryFieldId = primaryFieldId,
+            primarySubfieldId = primarySubfieldId,
+            targetFieldShare = round4(targetCount, totalCount),
+            medicineShare = round4(medicineCount, totalCount),
+            researchSubfieldIds = researchSubfieldIds
         )
     }
 
@@ -864,6 +928,8 @@ internal fun normalizeOpenAlexAuthorId(raw: String?): String? {
 
 private val OPENALEX_AUTHOR_ID_PATTERN = Regex("A\\d+")
 private val FIELD_ID_PATTERN = Regex("(?:https://openalex\\.org/fields/)?([0-9]+)")
+private val SUBFIELD_ID_PATTERN = Regex("(?:https://openalex\\.org/subfields/)?([0-9]+)")
+private val CLINICAL_MEDICINE_OPENALEX_FIELD_IDS = setOf("27", "29", "35", "36")
 
 /**
  * I-1/I-2：ORCID 的规范比较形式 —— 去掉首尾空白与 ORCID URL 前缀；缺失/空串规范化为空串
@@ -938,5 +1004,6 @@ data class AuthorEnrichment(
     val disciplineCategory: String? = null,
     val institutionType: String? = null,
     val lastPublicationYear: Int? = null,
-    val researchFieldIds: List<String>? = null
+    val researchFieldIds: List<String>? = null,
+    val disciplineProfile: com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile? = null
 )

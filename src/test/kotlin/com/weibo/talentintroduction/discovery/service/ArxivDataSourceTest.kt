@@ -399,6 +399,94 @@ class ArxivDataSourceTest {
         assertEquals("Example University", capturedAuthors.single().single().institutionName)
     }
 
+    @Test
+    fun `parseAtomResponse extracts primaryCategory filters excluded RND_TARGET categories and preserves paging`() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">50</opensearch:totalResults>
+  <entry>
+    <id>http://arxiv.org/abs/2501.00001</id>
+    <title>Cross-listed optimization math paper</title>
+    <published>2025-01-10T10:00:00Z</published>
+    <arxiv:primary_category term="math.OC"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2501.00002</id>
+    <title>Quantum entanglement theory</title>
+    <published>2025-01-11T10:00:00Z</published>
+    <arxiv:primary_category term="quant-ph"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2501.00003</id>
+    <title>Medical physics radiotherapy dosimetry</title>
+    <published>2025-01-12T10:00:00Z</published>
+    <arxiv:primary_category term="physics.med-ph"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2501.00004</id>
+    <title>Silicon photonics waveguide</title>
+    <published>2025-01-13T10:00:00Z</published>
+    <arxiv:primary_category term="physics.optics"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2501.00005</id>
+    <title>Semiconductor thin film sensor</title>
+    <published>2025-01-14T10:00:00Z</published>
+    <arxiv:primary_category term="physics.app-ph"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2501.00006</id>
+    <title>Battery cathode materials</title>
+    <published>2025-01-15T10:00:00Z</published>
+    <arxiv:primary_category term="cond-mat.mtrl-sci"/>
+  </entry>
+</feed>"""
+
+        val ds = harness().dataSource
+        val rndResult = ds.parseAtomResponse(
+            xml,
+            PaperSearchCriteria(publicationYearFrom = 2024, publicationYearTo = 2026, subjectScope = SubjectScopeCatalog.RND_TARGET)
+        )
+        assertEquals(listOf("physics.optics", "physics.app-ph", "cond-mat.mtrl-sci"), rndResult.papers.map { it.primaryCategory })
+        assertEquals("6", rndResult.nextCursor)
+
+        // Manual keyword search must NOT be blocked by default RND_TARGET exclusions.
+        val keywordResult = ds.parseAtomResponse(
+            xml,
+            PaperSearchCriteria(
+                keywords = listOf("quantum"),
+                publicationYearFrom = 2024,
+                publicationYearTo = 2026,
+                subjectScope = SubjectScopeCatalog.RND_TARGET
+            )
+        )
+        assertEquals(6, keywordResult.papers.size)
+
+        // All-filtered page must still advance nextCursor by rawEntryCount.
+        val allExcludedXml = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">100</opensearch:totalResults>
+  <entry>
+    <id>http://arxiv.org/abs/2501.00010</id>
+    <title>Pure math paper</title>
+    <published>2025-01-10T10:00:00Z</published>
+    <arxiv:primary_category term="math.AG"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2501.00011</id>
+    <title>Astrophysics cosmology</title>
+    <published>2025-01-11T10:00:00Z</published>
+    <arxiv:primary_category term="astro-ph.CO"/>
+  </entry>
+</feed>"""
+        val emptyPage = ds.parseAtomResponse(
+            allExcludedXml,
+            PaperSearchCriteria(publicationYearFrom = 2024, publicationYearTo = 2026, subjectScope = SubjectScopeCatalog.RND_TARGET)
+        )
+        assertTrue(emptyPage.papers.isEmpty())
+        assertEquals("2", emptyPage.nextCursor)
+    }
+
     private companion object {
         const val OK_FEED = """<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">

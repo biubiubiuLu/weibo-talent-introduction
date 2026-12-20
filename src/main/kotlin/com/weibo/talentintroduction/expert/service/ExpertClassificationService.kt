@@ -31,14 +31,22 @@ class ExpertClassificationService(
     /**
      * 对 [profile] 产出版本化分类。纯函数：不写库、不写 ES、不依赖外部状态。
      */
-    fun classify(profile: ExpertProfile): ExpertClassification {
-        val normalized = normalizeInputs(profile)
+    fun classify(profile: ExpertProfile): ExpertClassification = classify(profile, emptyList())
+
+    /**
+     * 对 [profile] 结合只读补充职称/头衔（如核验表 ORCID/Apollo 职称）产出版本化分类。
+     * 纯函数：绝不修改 [profile]，不写库、不写 ES。
+     */
+    fun classify(profile: ExpertProfile, supplementalRoles: List<String>): ExpertClassification {
+        val normalized = normalizeInputs(profile, supplementalRoles)
         val production = productionScore(normalized)
         val research = researchScore(normalized)
         val positiveEvidence = (production.evidence + research.evidence).distinct()
 
         val clinical = CLINICAL_OCCUPATION_TERMS.any {
-            containsTerm(normalized.employment, it) || containsTerm(normalized.keyword, it)
+            containsTerm(normalized.employment, it) ||
+                containsTerm(normalized.keyword, it) ||
+                containsTerm(normalized.supplementalRoles, it)
         }
         val medicalDomain = MEDICAL_DOMAIN_TERMS.any { term ->
             normalized.allText.any { containsTerm(it, term) }
@@ -47,14 +55,45 @@ class ExpertClassificationService(
             normalized.allText.any { containsTerm(it, term) }
         }
         val serviceRole = SERVICE_ROLE_TERMS.any { containsTerm(normalized.employment, it) }
+        val targetShare = normalized.targetFieldShare
+        val medicineShare = normalized.medicineShare
+        val clinicalPrimaryField = normalized.discovery &&
+            normalized.primaryFieldId != null &&
+            normalized.primaryFieldId in CLINICAL_OPENALEX_FIELD_IDS &&
+            (targetShare ?: 0.0) < TARGET_FIELD_SHARE_THRESHOLD
+        val healthcareClinical = normalized.institutionType == "healthcare" &&
+            ((medicineShare ?: 0.0) >= HEALTHCARE_MEDICINE_SHARE_THRESHOLD || medicalDomain) &&
+            (targetShare == null || targetShare < STRONG_ENGINEERING_SHARE_THRESHOLD)
+        val excludedPhysicsSubfield = normalized.discovery &&
+            normalized.primaryFieldId == "31" &&
+            normalized.primarySubfieldId != null &&
+            normalized.primarySubfieldId in SubjectScopeCatalog.excludedPhysicsOpenAlexSubfieldIds() &&
+            (targetShare ?: 0.0) < TARGET_FIELD_SHARE_THRESHOLD
+        val primaryFieldOutsideTarget = normalized.discovery &&
+            normalized.primaryFieldId != null &&
+            normalized.primaryFieldId != "31" &&
+            normalized.primaryFieldId !in SubjectScopeCatalog.coreTargetOpenAlexFieldIds() &&
+            (targetShare ?: 0.0) < TARGET_FIELD_SHARE_THRESHOLD
+        val excludedArxivCategory = normalized.discovery &&
+            normalized.primaryFieldId == null &&
+            normalized.arxivPrimaryCategory != null &&
+            SubjectScopeCatalog.isExcludedArxivPrimaryCategory(SubjectScopeCatalog.RND_TARGET, normalized.arxivPrimaryCategory)
+        val legacyScopeFallback = normalized.discovery &&
+            normalized.primaryFieldId == null &&
+            normalized.arxivPrimaryCategory == null
 
-        // 判定优先级逐字固定（计划 Task 2 第 9 条）。
+        // 判定优先级逐字固定（Plan 04 I-2）。
         val (type, negativeEvidence) = when {
             clinical -> ExpertType.SERVICE_ONLY to listOf(E_CLINICAL_ROLE)
+            clinicalPrimaryField -> ExpertType.OUT_OF_SCOPE to listOf(E_RND_MEDICAL_PRIMARY_FIELD)
+            healthcareClinical -> ExpertType.OUT_OF_SCOPE to listOf(E_HEALTHCARE_CLINICAL_INSTITUTION)
             medicalDomain && !whitelist -> ExpertType.OUT_OF_SCOPE to listOf(E_MEDICAL_DOMAIN_NO_WHITELIST)
-            normalized.discovery && normalized.fieldIds.isEmpty() ->
+            excludedPhysicsSubfield -> ExpertType.OUT_OF_SCOPE to listOf(E_RND_PHYSICS_SUBFIELD_EXCLUDED)
+            primaryFieldOutsideTarget -> ExpertType.OUT_OF_SCOPE to listOf(E_RND_PRIMARY_FIELD_OUTSIDE_TARGET)
+            excludedArxivCategory -> ExpertType.OUT_OF_SCOPE to listOf(E_RND_ARXIV_CATEGORY_OUTSIDE_TARGET)
+            legacyScopeFallback && normalized.fieldIds.isEmpty() ->
                 ExpertType.UNKNOWN to listOf(E_RND_SCOPE_UNCONFIRMED)
-            normalized.discovery && normalized.fieldIds.none(SubjectScopeCatalog::isTargetOpenAlexFieldId) ->
+            legacyScopeFallback && normalized.fieldIds.none(SubjectScopeCatalog::isTargetOpenAlexFieldId) ->
                 ExpertType.OUT_OF_SCOPE to listOf(E_RND_SCOPE_OUTSIDE_TARGET)
             production.score >= PRODUCTION_THRESHOLD && research.score >= RESEARCH_THRESHOLD ->
                 ExpertType.HYBRID_RND to emptyList()
@@ -83,34 +122,52 @@ class ExpertClassificationService(
         val institution: String,
         val recentWorkTitles: String,
         val patentTitles: String,
+        val supplementalRoles: String,
+        val institutionType: String,
         val lastPublicationYear: Int?,
         val hIndex: Int?,
         val worksCount: Int?,
         val fieldIds: List<String>,
+        val primaryFieldId: String?,
+        val primarySubfieldId: String?,
+        val targetFieldShare: Double?,
+        val medicineShare: Double?,
+        val arxivPrimaryCategory: String?,
         val discovery: Boolean
     ) {
         val allText: List<String> =
-            listOf(employment, keyword, researchFields, institution, recentWorkTitles, patentTitles)
+            listOf(employment, keyword, researchFields, institution, recentWorkTitles, patentTitles, supplementalRoles)
     }
 
     private data class ScoreResult(val score: Int, val evidence: List<String>)
 
-    private fun normalizeInputs(profile: ExpertProfile): NormalizedInputs =
-        NormalizedInputs(
+    private fun normalizeNumericId(raw: String?): String? =
+        raw?.trim()?.takeIf { FIELD_ID.matches(it) }?.trimStart('0')?.ifEmpty { "0" }
+
+    private fun normalizeInputs(profile: ExpertProfile, supplementalRoles: List<String>): NormalizedInputs {
+        val dp = profile.disciplineProfile
+        return NormalizedInputs(
             employment = normalizeText(profile.employment),
             keyword = normalizeText(profile.keyword),
             researchFields = normalizeText(profile.researchFields),
             institution = normalizeText(profile.institution),
             recentWorkTitles = normalizeList(profile.recentWorkTitles),
             patentTitles = normalizeList(profile.patentTitles),
+            supplementalRoles = normalizeList(supplementalRoles),
+            institutionType = profile.institutionType?.trim()?.lowercase(Locale.ROOT).orEmpty(),
             lastPublicationYear = profile.lastPublicationYear,
             hIndex = profile.hIndex,
             worksCount = profile.worksCount,
-            fieldIds = profile.researchFieldIds.orEmpty().mapNotNull { raw ->
-                raw.takeIf { FIELD_ID.matches(it) }?.trimStart('0')?.ifEmpty { "0" }
-            }.distinct().sortedWith(compareBy<String> { it.length }.thenBy { it }),
+            fieldIds = profile.researchFieldIds.orEmpty().mapNotNull(::normalizeNumericId)
+                .distinct().sortedWith(compareBy<String> { it.length }.thenBy { it }),
+            primaryFieldId = normalizeNumericId(dp?.primaryFieldId),
+            primarySubfieldId = normalizeNumericId(dp?.primarySubfieldId),
+            targetFieldShare = dp?.targetFieldShare?.takeIf { it.isFinite() && it in 0.0..1.0 },
+            medicineShare = dp?.medicineShare?.takeIf { it.isFinite() && it in 0.0..1.0 },
+            arxivPrimaryCategory = dp?.arxivPrimaryCategory?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() },
             discovery = DiscoveryIdentity.isDiscovery(profile)
         )
+    }
 
     /** 生产分：五类证据各最多计一次，封顶 100（计划 Task 2 第 7 条）。 */
     private fun productionScore(n: NormalizedInputs): ScoreResult {
@@ -194,7 +251,11 @@ class ExpertClassificationService(
             n.lastPublicationYear?.toString() ?: "",
             n.hIndex?.toString() ?: "",
             n.worksCount?.toString() ?: "",
-            n.fieldIds.joinToString(","), n.discovery.toString()
+            n.fieldIds.joinToString(","), n.discovery.toString(),
+            n.supplementalRoles, n.institutionType,
+            n.primaryFieldId.orEmpty(), n.primarySubfieldId.orEmpty(),
+            n.targetFieldShare?.toString() ?: "", n.medicineShare?.toString() ?: "",
+            n.arxivPrimaryCategory.orEmpty()
         ).joinToString("\u0000")
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(input.toByteArray(StandardCharsets.UTF_8))
@@ -230,13 +291,18 @@ class ExpertClassificationService(
     }
 
     companion object {
-        const val VERSION = "rnd-v3-20260927"
+        const val VERSION = "rnd-v4-20261220"
 
         const val RECENT_PAPER_CUTOFF_YEAR = 2021
         const val PRODUCTION_THRESHOLD = 50
         const val RESEARCH_THRESHOLD = 50
         const val SCORE_CAP = 100
 
+        const val TARGET_FIELD_SHARE_THRESHOLD = 0.35
+        const val HEALTHCARE_MEDICINE_SHARE_THRESHOLD = 0.20
+        const val STRONG_ENGINEERING_SHARE_THRESHOLD = 0.50
+
+        private val CLINICAL_OPENALEX_FIELD_IDS = setOf("27", "29", "35", "36")
         private val CJK_RANGE = 0x4E00..0x9FFF
         private val WHITESPACE = Regex("\\s+")
         private val FIELD_ID = Regex("[0-9]+")
@@ -254,41 +320,48 @@ class ExpertClassificationService(
         private const val E_RESEARCH_WORKS = "RESEARCH_WORKS"
         private const val E_RESEARCH_INSTITUTION = "RESEARCH_INSTITUTION"
         private const val E_CLINICAL_ROLE = "CLINICAL_ROLE"
+        private const val E_RND_MEDICAL_PRIMARY_FIELD = "RND_MEDICAL_PRIMARY_FIELD"
+        private const val E_HEALTHCARE_CLINICAL_INSTITUTION = "HEALTHCARE_CLINICAL_INSTITUTION"
         private const val E_MEDICAL_DOMAIN_NO_WHITELIST = "MEDICAL_DOMAIN_NO_WHITELIST"
+        private const val E_RND_PHYSICS_SUBFIELD_EXCLUDED = "RND_PHYSICS_SUBFIELD_EXCLUDED"
+        private const val E_RND_PRIMARY_FIELD_OUTSIDE_TARGET = "RND_PRIMARY_FIELD_OUTSIDE_TARGET"
+        private const val E_RND_ARXIV_CATEGORY_OUTSIDE_TARGET = "RND_ARXIV_CATEGORY_OUTSIDE_TARGET"
         private const val E_SERVICE_ROLE = "SERVICE_ROLE"
         private const val E_INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
         private const val E_RND_SCOPE_UNCONFIRMED = "RND_SCOPE_UNCONFIRMED"
         private const val E_RND_SCOPE_OUTSIDE_TARGET = "RND_SCOPE_OUTSIDE_TARGET"
 
-        // 明确临床职业词（I1-2；计划 Task 2 第 2 条，逐字规范）。
-        // 裸 doctor / MD / PhD / doctorate 明确禁止加入（第 3 条）。
+        // 明确临床职业词（I1-2；裸 doctor / MD / PhD / doctorate 明确禁止加入）。
         private val CLINICAL_OCCUPATION_TERMS = listOf(
-            "physician", "clinician", "surgeon", "general practitioner", "family practitioner",
+            "physician", "clinician", "surgeon", "attending surgeon", "general practitioner", "family practitioner",
             "attending physician", "resident physician", "consultant physician", "hospitalist",
             "cardiologist", "oncologist", "neurologist", "psychiatrist", "pediatrician",
             "paediatrician", "dermatologist", "anesthesiologist", "anaesthesiologist", "radiologist",
             "urologist", "gynecologist", "gynaecologist", "obstetrician", "ophthalmologist",
             "otolaryngologist", "gastroenterologist", "nephrologist", "pulmonologist",
             "rheumatologist", "endocrinologist", "hematologist", "haematologist", "pathologist",
-            "dentist", "nurse practitioner",
+            "orthopedist", "orthopaedist", "medical physicist", "head of medical physics",
+            "dentist", "nurse practitioner", "clinical fellow", "chief resident",
             "医师", "医生", "主任医师", "副主任医师", "主治医师", "住院医师",
             "临床医生", "外科医生", "内科医生", "牙医"
         )
 
-        // 医学域词（I1-3；计划 Task 2 第 4 条，逐字规范）。
+        // 医学域词（I1-3 + Plan 04 补全临床词形）。
         private val MEDICAL_DOMAIN_TERMS = listOf(
-            "medicine", "medical", "clinical", "patient", "hospital", "healthcare",
-            "therapy", "disease", "oncology", "cardiology", "surgery", "diagnosis",
+            "medicine", "medical", "medical physics", "clinical", "clinic", "patient", "hospital", "healthcare",
+            "therapy", "disease", "oncology", "oncological", "cardiology", "cardiovascular",
+            "surgery", "surgical", "diagnosis",
             "dental", "dentistry", "odontology", "oral medicine", "oral surgery",
             "orthodontics", "endodontics", "periodontics", "prosthodontics",
+            "orthopedic", "orthopaedic", "orthopedics", "orthopaedics",
             "neurology", "neurological", "neurosurgery", "neuroscience",
             "pediatrics", "paediatrics", "pediatric", "paediatric", "neonatology", "child health",
-            "dermatology", "anesthesiology", "anaesthesiology", "radiology", "urology",
+            "dermatology", "anesthesiology", "anaesthesiology", "radiology", "radiological", "urology",
             "gynecology", "gynaecology", "obstetrics", "ophthalmology", "otolaryngology",
             "gastroenterology", "nephrology", "pulmonology", "rheumatology", "endocrinology",
             "hematology", "haematology", "pathology", "psychiatry", "internal medicine",
             "family medicine", "emergency medicine", "nursing", "public health", "critical care",
-            "intensive care",
+            "intensive care", "rehabilitation", "epidemiology", "hepatology", "geriatrics", "palliative",
             "医学", "临床", "患者", "医院", "疾病", "诊疗", "牙科", "口腔", "牙医学",
             "正畸", "牙髓", "牙周", "口腔颌面", "神经科", "神经学", "神经科学", "神经外科",
             "儿科", "小儿科", "儿童医学", "新生儿", "皮肤科", "麻醉科", "放射科", "泌尿科",

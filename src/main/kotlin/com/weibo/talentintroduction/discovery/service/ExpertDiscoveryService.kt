@@ -2849,6 +2849,11 @@ class ExpertDiscoveryService(
     }
 
     private fun buildProfile(paper: PaperMetadata, authorEmail: AuthorEmail, emailVerifiedLevel: Int): ExpertProfile {
+        val arxivPrimaryCategory = if (paper.source.equals("ARXIV", ignoreCase = true)) {
+            paper.primaryCategory?.trim()?.takeIf { it.isNotEmpty() && it.length <= 64 }
+        } else {
+            null
+        }
         return ExpertProfile(
             orcidId = authorEmail.orcidId ?: "",
             email = DiscoveryIdentity.normalizedEmail(authorEmail.email),
@@ -2861,7 +2866,10 @@ class ExpertDiscoveryService(
             emailVerifiedLevel = emailVerifiedLevel, dataSource = paper.source,
             externalIds = buildExternalIds(paper, authorEmail),
             institutionType = authorEmail.institutionType,
-            identityVerification = proofFor(authorEmail)
+            identityVerification = proofFor(authorEmail),
+            disciplineProfile = arxivPrimaryCategory?.let {
+                com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(arxivPrimaryCategory = it)
+            }
         // 02（I-1/I-2）：证据在原始 AuthorEmail 尚在场时签发；toIndexMap 只负责写入，不重算。
         ).withInstitutionEvidence(authorEmail.institutionSource)
     }
@@ -2898,6 +2906,7 @@ class ExpertDiscoveryService(
         )
         // 02（I-1）：无证据就不写这个键 —— 绝不写 null / false / UNVERIFIED。
         profile.institutionEvidence?.let { doc["institutionEvidence"] = it }
+        profile.disciplineProfile?.toEsMap()?.takeIf { it.isNotEmpty() }?.let { doc["disciplineProfile"] = it }
         // Routing is independent enrichment, after the admission snapshot has been frozen.
         emailValidationService.identifyRouting(profile.email)?.let {
             doc["emailRouting"] = it
@@ -3017,6 +3026,16 @@ class ExpertDiscoveryService(
         ))
     )
 
+    /** Plan 05 (I-1)：存量深度发现候选 disciplineProfile 回填；不得排除 EMAIL-* 主键。 */
+    private fun buildDisciplineProfileBackfillFilters(): List<Map<String, Any>> = listOf(
+        mapOf("bool" to mapOf(
+            "must" to listOf(mapOf("exists" to mapOf("field" to "identityVerification.status"))),
+            "must_not" to listOf(
+                mapOf("exists" to mapOf("field" to "disciplineProfile.primaryFieldId"))
+            )
+        ))
+    )
+
     private fun sleepInterruptible(taskType: String, ms: Long): Boolean {
         if (ms <= 0) return progressStore.isCancelled(taskType)
         var remaining = ms
@@ -3119,6 +3138,7 @@ class ExpertDiscoveryService(
             EnrichmentScope.DEFAULT -> buildEnrichmentFilters(cutoff)
             EnrichmentScope.INSTITUTION_TYPE_BACKFILL -> buildInstitutionTypeBackfillFilters()
             EnrichmentScope.LAST_PUBLICATION_YEAR_BACKFILL -> buildLastPublicationYearBackfillFilters()
+            EnrichmentScope.DISCIPLINE_PROFILE_BACKFILL -> buildDisciplineProfileBackfillFilters()
             // DISCOVERY_PENDING 不走 CANDIDATE 过滤扫描（已在上方提前返回），这里只是穷尽性占位。
             EnrichmentScope.DISCOVERY_PENDING -> emptyList()
         }
@@ -3672,6 +3692,8 @@ class ExpertDiscoveryService(
         enrichment.worksCount?.let { doc["worksCount"] = it }
         enrichment.topics?.takeIf { it.isNotEmpty() }?.let { doc["researchFields"] = it.joinToString(", ") }
         enrichment.researchFieldIds?.let { doc["researchFieldIds"] = it }
+        val mergedDisciplineProfile = mergeDisciplineProfile(profile.disciplineProfile, enrichment.disciplineProfile)
+        mergedDisciplineProfile?.toEsMap()?.takeIf { it.isNotEmpty() }?.let { doc["disciplineProfile"] = it }
         enrichment.recentWorkTitles?.takeIf { it.isNotEmpty() }?.let { doc["recentWorkTitles"] = it }
         enrichment.patentTitles?.takeIf { it.isNotEmpty() }?.let { doc["patentTitles"] = it }
         enrichment.disciplineCategory?.let { doc["disciplineCategory"] = it }
@@ -3687,6 +3709,7 @@ class ExpertDiscoveryService(
             researchFields = enrichment.topics?.takeIf { it.isNotEmpty() }?.joinToString(", ")
                 ?: profile.researchFields,
             researchFieldIds = enrichment.researchFieldIds ?: profile.researchFieldIds,
+            disciplineProfile = mergedDisciplineProfile ?: profile.disciplineProfile,
             recentWorkTitles = enrichment.recentWorkTitles?.takeIf { it.isNotEmpty() }
                 ?: profile.recentWorkTitles,
             patentTitles = enrichment.patentTitles?.takeIf { it.isNotEmpty() } ?: profile.patentTitles,
@@ -3741,6 +3764,22 @@ class ExpertDiscoveryService(
             log.warn("Failed to update academic fields for {} in index {}: {}", docId, level, e.message)
             LayerUpdateStatus.FAILED
         }
+    }
+
+    private fun mergeDisciplineProfile(
+        existing: com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile?,
+        incoming: com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile?
+    ): com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile? {
+        if (incoming == null) return existing
+        if (existing == null) return incoming
+        return com.weibo.talentintroduction.expert.domain.ExpertDisciplineProfile(
+            primaryFieldId = incoming.primaryFieldId ?: existing.primaryFieldId,
+            primarySubfieldId = incoming.primarySubfieldId ?: existing.primarySubfieldId,
+            targetFieldShare = incoming.targetFieldShare ?: existing.targetFieldShare,
+            medicineShare = incoming.medicineShare ?: existing.medicineShare,
+            researchSubfieldIds = incoming.researchSubfieldIds ?: existing.researchSubfieldIds,
+            arxivPrimaryCategory = incoming.arxivPrimaryCategory ?: existing.arxivPrimaryCategory
+        )
     }
 
     /** I-1：定位文档一律用真实 `_id`；缺失时退回既有口径 `orcidId`，API ID 绝不参与定位。 */
@@ -4377,12 +4416,19 @@ object DiscoveryStopReason {
 }
 
 /**
- * 人工补全 scope（08 追加 [DISCOVERY_PENDING]）：
+ * 人工补全 scope（08 追加 [DISCOVERY_PENDING]，Plan 05 追加 [DISCIPLINE_PROFILE_BACKFILL]）：
  * - [DEFAULT] / [INSTITUTION_TYPE_BACKFILL] / [LAST_PUBLICATION_YEAR_BACKFILL]：既有历史回填口径，语义不变；
+ * - [DISCIPLINE_PROFILE_BACKFILL]：存量深度发现候选（含 `EMAIL-*`）补采 `disciplineProfile` 并触发受保护重验；
  * - [DISCOVERY_PENDING]：显式重试自动补全队列里到期/待重试的任务（PENDING、到点的 RETRY_WAIT、
  *   租约已过期的 RUNNING），与 worker 走同一批次核心。
  */
-enum class EnrichmentScope { DEFAULT, INSTITUTION_TYPE_BACKFILL, LAST_PUBLICATION_YEAR_BACKFILL, DISCOVERY_PENDING }
+enum class EnrichmentScope {
+    DEFAULT,
+    INSTITUTION_TYPE_BACKFILL,
+    LAST_PUBLICATION_YEAR_BACKFILL,
+    DISCIPLINE_PROFILE_BACKFILL,
+    DISCOVERY_PENDING
+}
 
 /** I-1：无 ORCID 的专家主键前缀 —— 它不是 ORCID，绝不能作为 `filter=orcid:` 的值传给 OpenAlex。 */
 private const val EMAIL_PRIMARY_KEY_PREFIX = "EMAIL-"

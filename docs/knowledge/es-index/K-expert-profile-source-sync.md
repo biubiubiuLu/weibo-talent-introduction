@@ -2,8 +2,8 @@
 id: K-expert-profile-source-sync
 domain: es-index
 created: 2026-07-07
-last_used: 2026-10-22
-hit_count: 11
+last_used: 2026-12-20
+hit_count: 12
 source: create-p:expert-enrichment-backend
 ---
 
